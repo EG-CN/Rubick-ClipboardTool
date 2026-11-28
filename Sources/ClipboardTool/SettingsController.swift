@@ -221,31 +221,33 @@ struct SettingsView: View {
     @ObservedObject var panelKeys = PanelKeyConfig.shared
     @Environment(\.colorScheme) private var scheme
     @State private var pane: Pane = .overview
+    // WP9.5 设置搜索（静态索引 → Pane 跳转）
+    @State private var searchQuery = "" 
     @State private var autoLaunch = false
     @AppStorage("interaction.haptics") private var hapticsEnabled = true
     @State private var ignorePassword = ClipboardMonitor.shared.ignorePasswordManagers
-    @State private var pasteAuto = UserDefaults.standard.object(forKey: "pasteAuto") as? Bool ?? true
-    @State private var panelForm = UserDefaults.standard.string(forKey: "panel.form") ?? "panel"
-    @State private var autoRetract = UserDefaults.standard.object(forKey: "clothesline.autoRetract") as? Bool ?? true
-    @State private var ropeMaxWidth = UserDefaults.standard.object(forKey: "clothesline.maxWidth") as? Double ?? 60
-    @State private var cardTilt = UserDefaults.standard.object(forKey: "clothesline.tilt") as? Double ?? 3
+    @AppStorage("pasteAuto") private var pasteAuto = true
+    @AppStorage("panel.form") private var panelForm = "panel"
+    @AppStorage("clothesline.autoRetract") private var autoRetract = true
+    @AppStorage("clothesline.maxWidth") private var ropeMaxWidth: Double = 60
+    @AppStorage("clothesline.tilt") private var cardTilt: Double = 3
     @State private var keepOpen = UserDefaults.standard.object(forKey: "keepPanelOpen") as? Bool ?? true
     @State private var limit: Int = HistoryStore.shared.limit
     @State private var trusted = AXIsProcessTrusted()
     @State private var screenAllowed = CaptureController.screenRecordingAllowed()
-    @State private var translateEngine = UserDefaults.standard.string(forKey: "translate.engine") ?? "apple"
-    @State private var translateDirection = UserDefaults.standard.string(forKey: "translate.direction") ?? "auto"
-    @State private var llmBaseURL = UserDefaults.standard.string(forKey: "llm.baseURL") ?? ""
-    @State private var llmModel = UserDefaults.standard.string(forKey: "llm.model") ?? ""
-    @State private var llmKey = UserDefaults.standard.string(forKey: "llm.apiKey") ?? ""
-    @State private var ocrLang = UserDefaults.standard.string(forKey: "ocr.language") ?? "auto"
-    @State private var snapOn = UserDefaults.standard.object(forKey: "capture.snap") as? Bool ?? false
-    @State private var snapThreshold: Double = UserDefaults.standard.object(forKey: "capture.snapThreshold") as? Double ?? 8
-    @State private var captureMode = UserDefaults.standard.string(forKey: "capture.mode") ?? "auto"
-    @State private var pinScale: Double = UserDefaults.standard.object(forKey: "pin.defaultScale") as? Double ?? 0.7
-    @State private var longShot = UserDefaults.standard.object(forKey: "capture.longShot") as? Bool ?? true
-    @State private var delaySeconds = UserDefaults.standard.object(forKey: "capture.delaySeconds") as? Int ?? 3
-    @State private var rememberPosition = UserDefaults.standard.object(forKey: "panel.rememberPosition") as? Bool ?? true
+    @AppStorage("translate.engine") private var translateEngine = "apple"
+    @AppStorage("translate.direction") private var translateDirection = "auto"
+    @AppStorage("llm.baseURL") private var llmBaseURL = ""
+    @AppStorage("llm.model") private var llmModel = ""
+    @AppStorage("llm.apiKey") private var llmKey = ""
+    @AppStorage("ocr.language") private var ocrLang = "auto"
+    @AppStorage("capture.snap") private var snapOn = false
+    @AppStorage("capture.snapThreshold") private var snapThreshold: Double = 8
+    @AppStorage("capture.mode") private var captureMode = "auto"
+    @AppStorage("pin.defaultScale") private var pinScale: Double = 0.7
+    @AppStorage("capture.longShot") private var longShot = true
+    @AppStorage("capture.delaySeconds") private var delaySeconds = 3
+    @AppStorage("panel.rememberPosition") private var rememberPosition = true
     @State private var llmTesting = false
 
     enum Pane: String, CaseIterable {
@@ -295,6 +297,51 @@ struct SettingsView: View {
         RubickEmblem(size: size)
     }
 
+    /// WP9.5 静态搜索索引：条目名 + 关键词 → Pane（~30 条，覆盖各 pane 的真实设置项）
+    private struct SearchEntry {
+        let title: String
+        let keywords: String
+        let pane: Pane
+    }
+    private static let searchIndex: [SearchEntry] = [
+        SearchEntry(title: "剪贴板历史", keywords: "历史 列表 上限 条数", pane: .history),
+        SearchEntry(title: "面板形态", keywords: "原生 dock 随手夹 形态", pane: .history),
+        SearchEntry(title: "取用后自动粘贴", keywords: "粘贴 双击 单击 自动", pane: .history),
+        SearchEntry(title: "单击直接粘贴", keywords: "单击 粘贴 快捷", pane: .history),
+        SearchEntry(title: "粘贴后保持面板打开", keywords: "保持 打开 连续", pane: .history),
+        SearchEntry(title: "触发策略", keywords: "触发 刘海 拖文件", pane: .history),
+        SearchEntry(title: "取空自动收绳", keywords: "收绳 自动", pane: .history),
+        SearchEntry(title: "绳子最大宽度", keywords: "绳宽 宽度 跨度", pane: .history),
+        SearchEntry(title: "卡片倾斜幅度", keywords: "倾斜 摇摆 拍立得", pane: .history),
+        SearchEntry(title: "触觉反馈", keywords: "触觉 震动 haptic", pane: .general),
+        SearchEntry(title: "主题外观", keywords: "主题 外观 深色 浅色", pane: .general),
+        SearchEntry(title: "忽略密码管理器", keywords: "密码 敏感 内容", pane: .general),
+        SearchEntry(title: "开机自动启动", keywords: "启动 登录 自启", pane: .overview),
+        SearchEntry(title: "屏幕录制权限", keywords: "权限 录制 屏幕", pane: .overview),
+        SearchEntry(title: "辅助功能权限", keywords: "权限 辅助 粘贴", pane: .overview),
+        SearchEntry(title: "区域截图", keywords: "截图 框选 ⌘⇧A", pane: .capture),
+        SearchEntry(title: "延时截图", keywords: "延时 倒计时 ⌘⌥⇧G", pane: .capture),
+        SearchEntry(title: "长截图", keywords: "长截图 滚动 拼接 ⌘⇧L", pane: .capture),
+        SearchEntry(title: "智能吸附", keywords: "吸附 snap 窗口", pane: .capture),
+        SearchEntry(title: "贴图默认大小", keywords: "贴图 缩放 默认 钉图", pane: .capture),
+        SearchEntry(title: "钉图", keywords: "钉图 贴图 钉在桌面", pane: .capture),
+        SearchEntry(title: "全局快捷键", keywords: "快捷键 录制 冲突 组合键", pane: .hotkeys),
+        SearchEntry(title: "标注键位", keywords: "标注 键位 工具", pane: .hotkeys),
+        SearchEntry(title: "面板键位", keywords: "面板 数字键 ⌘1", pane: .hotkeys),
+        SearchEntry(title: "识别语言", keywords: "OCR 识别 语言", pane: .smart),
+        SearchEntry(title: "翻译引擎", keywords: "翻译 引擎 Apple 大模型", pane: .smart),
+        SearchEntry(title: "翻译方向", keywords: "翻译 方向 中英", pane: .smart),
+        SearchEntry(title: "大模型接口", keywords: "大模型 LLM 接口 API Key 模型", pane: .smart),
+        SearchEntry(title: "版本与帮助", keywords: "版本 关于 帮助 README", pane: .about),
+    ]
+    private var searchResults: [SearchEntry] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return [] }
+        return Self.searchIndex.filter {
+            $0.title.localizedCaseInsensitiveContains(q) || $0.keywords.localizedCaseInsensitiveContains(q)
+        }
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             // 品牌区（稿：R 徽标 + 名称 + 版本 Preferences 副标）
@@ -309,8 +356,35 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 18)
-            .padding(.bottom, 18)
+            .padding(.bottom, 10)
 
+            // WP9.5 搜索框（品牌区下）
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(searchQuery.isEmpty ? RubickTheme.muted(scheme) : RubickTheme.primary(scheme))
+                TextField("搜索设置…", text: $searchQuery)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(RubickTheme.onSurface(scheme))
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(RubickTheme.muted(scheme))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
+            .padding(.horizontal, 8)
+            .padding(.bottom, 10)
+
+            if searchQuery.isEmpty {
             VStack(spacing: 2) {
                 ForEach(Pane.allCases, id: \.self) { p in
                     Button {
@@ -346,16 +420,51 @@ struct SettingsView: View {
                 }
             }
             .padding(.horizontal, 8)
+            } else {
+                // 搜索结果：点击跳 pane
+                VStack(spacing: 2) {
+                    ForEach(searchResults, id: \.title) { entry in
+                        Button {
+                            pane = entry.pane
+                            searchQuery = ""
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: entry.pane.icon)
+                                    .font(.system(size: 11))
+                                    .frame(width: 16)
+                                Text(entry.title)
+                                    .font(.system(size: 12.5))
+                                Spacer()
+                                Text(entry.pane.rawValue)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(RubickTheme.muted(scheme).opacity(0.7))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if searchResults.isEmpty {
+                        Text("无匹配设置项")
+                            .font(.system(size: 12))
+                            .foregroundStyle(RubickTheme.muted(scheme))
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
 
             Spacer()
 
-            // 底部状态行（稿：绿点 物理悬挂就绪 · macOS 版本）
+            // 底部状态行（稿：绿点 系统就绪 · macOS 版本）
             HStack(spacing: 6) {
                 Circle()
                     .fill(RubickTheme.emerald)
                     .frame(width: 7, height: 7)
                     .shadow(color: RubickTheme.emerald, radius: 3)
-                Text("物理悬挂就绪")
+                Text("系统就绪")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(RubickTheme.muted(scheme))
                 Spacer()
@@ -919,9 +1028,6 @@ struct SettingsView: View {
                 canvasRow(badge: "Auto Retract", title: "取空自动收绳",
                           desc: "当最后一张截图卡片被移出或粘贴消费完毕后，自动收起麻绳并隐藏悬浮条。") {
                     Toggle("", isOn: $autoRetract).labelsHidden().toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        .onChange(of: autoRetract) { v in
-                            UserDefaults.standard.set(v, forKey: "clothesline.autoRetract")
-                        }
                 }
                 Divider().opacity(0.5)
                 canvasRow(badge: "Global Hotkey", title: "呼出快捷键",
@@ -951,9 +1057,6 @@ struct SettingsView: View {
                     HStack(spacing: 10) {
                         Slider(value: $ropeMaxWidth, in: 30...95, step: 5)
                             .frame(width: 150).tint(RubickTheme.emerald)
-                            .onChange(of: ropeMaxWidth) { v in
-                                UserDefaults.standard.set(v, forKey: "clothesline.maxWidth")
-                            }
                         valueChip("\(Int(ropeMaxWidth))%")
                     }
                 }
@@ -963,9 +1066,6 @@ struct SettingsView: View {
                     HStack(spacing: 10) {
                         Slider(value: $cardTilt, in: 0...10, step: 1)
                             .frame(width: 150).tint(RubickTheme.emerald)
-                            .onChange(of: cardTilt) { v in
-                                UserDefaults.standard.set(v, forKey: "clothesline.tilt")
-                            }
                         valueChip("±\(Int(cardTilt))°")
                     }
                 }
@@ -981,9 +1081,11 @@ struct SettingsView: View {
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(RubickTheme.muted(scheme))
                 Spacer()
-                Text("帮助文档 ↗")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(RubickTheme.muted(scheme))
+                Link(destination: URL(string: "https://github.com/EG-CN/Rubick-ClipboardTool#readme")!) {
+                    Text("帮助文档 ↗")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(RubickTheme.muted(scheme))
+                }
             }
             .padding(.top, 2)
         }
@@ -1004,16 +1106,12 @@ struct SettingsView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                         .frame(width: 320)
-                        .onChange(of: panelForm) { newValue in
-                            UserDefaults.standard.set(newValue, forKey: "panel.form")
-                            ClipboardPresentation.apply()
+                        .onChange(of: panelForm) { _ in
+                            ClipboardPresentation.apply()   // 副作用保留；写值由 @AppStorage 承担
                         }
                         Toggle("记住面板呼出位置", isOn: $rememberPosition)
                             .disabled(panelForm != "panel")
                             .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                            .onChange(of: rememberPosition) { v in
-                                UserDefaults.standard.set(v, forKey: "panel.rememberPosition")
-                            }
                         Text("原生：双栏历史；Dock：底部卡片；随手夹：拖文件到刘海触发，平时不留任何入口。\(HotkeyManager.shared.panelShortcutDisplay) 随时呼出。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                     }
@@ -1032,9 +1130,6 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Toggle(panelForm == "panel" ? "双击条目后自动粘贴" : "单击卡片后自动粘贴", isOn: $pasteAuto)
                             .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                            .onChange(of: pasteAuto) { newValue in
-                                UserDefaults.standard.set(newValue, forKey: "pasteAuto")
-                            }
                         Text("关闭后取用条目仅复制，需手动 ⌘V。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                     }
@@ -1044,9 +1139,7 @@ struct SettingsView: View {
                         Toggle("粘贴后保持面板打开", isOn: $keepOpen)
                             .disabled(panelForm == "clothesline")
                             .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                            .onChange(of: keepOpen) { newValue in
-                                UserDefaults.standard.set(newValue, forKey: "keepPanelOpen")
-                            }
+
                         Text(panelForm == "clothesline" ? "照片墙取用后自动收起，拖拽取消时保持展开；点外部或按 Esc 也可收起。" : "开启后可连续粘贴多条，按 ⎋ 关闭；按住 ⌥ 点击条目可仅复制。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                     }
@@ -1118,9 +1211,7 @@ struct SettingsView: View {
                             }
                             .pickerStyle(.segmented)
                             .frame(width: 180)
-                            .onChange(of: translateEngine) { v in
-                                UserDefaults.standard.set(v, forKey: "translate.engine")
-                            }
+
                         }
                         HStack {
                             Text("翻译方向").font(.system(size: 14))
@@ -1132,9 +1223,7 @@ struct SettingsView: View {
                             }
                             .pickerStyle(.menu)
                             .frame(width: 180)
-                            .onChange(of: translateDirection) { v in
-                                UserDefaults.standard.set(v, forKey: "translate.direction")
-                            }
+
                         }
                         Text("Apple 离线翻译完全免费、不上传；大模型翻译质量更高，需自行配置接口。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
@@ -1147,15 +1236,15 @@ struct SettingsView: View {
                         TextField("接口地址（如 https://api.xiaomimimo.com/v1）", text: $llmBaseURL)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11))
-                            .onChange(of: llmBaseURL) { v in UserDefaults.standard.set(v, forKey: "llm.baseURL") }
+
                         TextField("模型名（如 mimo-v2.5）", text: $llmModel)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11))
-                            .onChange(of: llmModel) { v in UserDefaults.standard.set(v, forKey: "llm.model") }
+
                         SecureField("API Key", text: $llmKey)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11))
-                            .onChange(of: llmKey) { v in UserDefaults.standard.set(v, forKey: "llm.apiKey") }
+
                         HStack {
                             Text("Key 仅保存在本机 UserDefaults，不随历史同步。")
                                 .font(.system(size: 10)).foregroundStyle(RubickTheme.muted(scheme).opacity(0.8))
@@ -1182,9 +1271,6 @@ struct SettingsView: View {
                             }
                             .pickerStyle(.menu)
                             .frame(width: 150)
-                            .onChange(of: ocrLang) { v in
-                                UserDefaults.standard.set(v, forKey: "ocr.language")
-                            }
                         }
                         Text("OCR 由系统 Vision 引擎在本机完成，离线、免费、无次数限制。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
@@ -1203,7 +1289,6 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Toggle("窗口吸附", isOn: $snapOn)
                             .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                            .onChange(of: snapOn) { v in UserDefaults.standard.set(v, forKey: "capture.snap") }
                         Text("悬停识别窗口，单击选中窗口范围，也可拖动框选。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                         HStack {
@@ -1211,9 +1296,7 @@ struct SettingsView: View {
                             Spacer()
                             Slider(value: $snapThreshold, in: 2...16, step: 1)
                                 .frame(width: 180)
-                                .onChange(of: snapThreshold) { v in
-                                    UserDefaults.standard.set(v, forKey: "capture.snapThreshold")
-                                }
+
                             Text("\(Int(snapThreshold)) pt")
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(RubickTheme.muted(scheme))
@@ -1229,9 +1312,7 @@ struct SettingsView: View {
                             }
                             .pickerStyle(.segmented)
                             .frame(width: 220)
-                            .onChange(of: captureMode) { v in
-                                UserDefaults.standard.set(v, forKey: "capture.mode")
-                            }
+
                         }
                         Text("自动与自绘模式使用拉比克原地标注；系统框选仅在主动选择时启用。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
@@ -1246,21 +1327,15 @@ struct SettingsView: View {
                             }
                             .pickerStyle(.segmented)
                             .frame(width: 220)
-                            .onChange(of: delaySeconds) { v in
-                                UserDefaults.standard.set(v, forKey: "capture.delaySeconds")
-                            }
+
                         }
                         Toggle("长截图（实验性）", isOn: $longShot)
                             .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                            .onChange(of: longShot) { v in UserDefaults.standard.set(v, forKey: "capture.longShot") }
                         HStack {
                             Text("贴图默认大小").font(.system(size: 14))
                             Spacer()
                             Slider(value: $pinScale, in: 0.25...2.0, step: 0.05)
                                 .frame(width: 180)
-                                .onChange(of: pinScale) { v in
-                                    UserDefaults.standard.set(v, forKey: "pin.defaultScale")
-                                }
                             Text("\(Int(pinScale * 100))%")
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(RubickTheme.muted(scheme))

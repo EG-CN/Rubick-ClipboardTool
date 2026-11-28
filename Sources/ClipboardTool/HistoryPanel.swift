@@ -70,6 +70,8 @@ final class PanelState: ObservableObject {
         }
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty {
+            // WP9.3：搜索词同时匹配标签（全部 kind——图片/文件也可通过标签搜到）
+            if item.tag?.localizedCaseInsensitiveContains(q) == true { return true }
             switch item.kind {
             case .text:
                 return item.text?.localizedCaseInsensitiveContains(q) == true
@@ -508,6 +510,28 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     /// 设置/移除条目标签
     func setTag(_ tag: String?, id: String) {
         store.setTag(tag, id: id)
+    }
+
+    /// WP9.3 新建标签（NSAlert + 输入框）：入 user.tags 并标记该条目
+    func promptNewTag(id: String) {
+        let alert = NSAlert()
+        alert.messageText = "新建标签"
+        alert.informativeText = "输入标签名，添加后可在右键「标记」中使用。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
+        (field.cell as? NSTextFieldCell)?.placeholderString = "标签名"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "添加")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let tag = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tag.isEmpty else { return }
+        var tags = UserDefaults.standard.stringArray(forKey: "user.tags") ?? ["重要", "工作", "灵感"]
+        if !tags.contains(tag) {
+            tags.append(tag)
+            UserDefaults.standard.set(tags, forKey: "user.tags")
+        }
+        setTag(tag, id: id)
     }
 
     /// 批量删除多选条目（⌘点击勾选）：可撤销——5 秒内嵌「撤销」，原位恢复
@@ -1086,6 +1110,26 @@ struct HistoryPanelView: View {
 
     private func row(_ item: ClipboardItem, index: Int) -> some View {
         HStack(alignment: .top, spacing: 4) {
+            // WP9.2 多选复选框：行悬停或多选态显示；未选=hairline 圈，选中=primary 实心白勾
+            if hoveringIds.contains(item.id) || !panelState.multiSelection.isEmpty {
+                Button {
+                    panelState.toggleMulti(item.id)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(panelState.multiSelection.contains(item.id) ? Color.clear : RubickTheme.hairline(scheme), lineWidth: 1.2)
+                        if panelState.multiSelection.contains(item.id) {
+                            Circle().fill(RubickTheme.primary(scheme))
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .frame(width: 16, height: 16)
+                }
+                .buttonStyle(.plain)
+                .contentShape(Circle().inset(by: -4))
+            }
             // 内容区（承载点击 / ⌥点击）
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -1168,6 +1212,9 @@ struct HistoryPanelView: View {
                     panelState.toggleMulti(item.id)
                 } else if mods.contains(.option) {
                     HistoryPanelController.shared.activate(at: index, copyOnly: true)
+                } else if UserDefaults.standard.bool(forKey: "panel.singleClickPaste") {
+                    // WP9.1 单击直接粘贴（设置项，默认关）
+                    HistoryPanelController.shared.activate(at: index)
                 } else {
                     HistoryPanelController.shared.setSelected(index)
                     if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
@@ -1183,11 +1230,12 @@ struct HistoryPanelView: View {
                     Button("钉图") { HistoryPanelController.shared.pin(item) }
                 }
                 Menu("标记") {
-                    ForEach(["重要", "工作", "灵感"], id: \.self) { t in
+                    ForEach(UserDefaults.standard.stringArray(forKey: "user.tags") ?? ["重要", "工作", "灵感"], id: \.self) { t in
                         Button(t) { HistoryPanelController.shared.setTag(t, id: item.id) }
                     }
+                    Divider()
+                    Button("新建标签…") { HistoryPanelController.shared.promptNewTag(id: item.id) }
                     if item.tag != nil {
-                        Divider()
                         Button("移除标记") { HistoryPanelController.shared.setTag(nil, id: item.id) }
                     }
                 }
@@ -1275,7 +1323,7 @@ struct HistoryPanelView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text("单击预览 · 双击或回车粘贴")
+            Text(UserDefaults.standard.bool(forKey: "panel.singleClickPaste") ? "单击直接粘贴 · ⎋ 收起" : "单击预览 · 双击或回车粘贴")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer()

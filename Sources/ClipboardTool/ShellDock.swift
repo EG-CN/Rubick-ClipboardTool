@@ -156,6 +156,24 @@ struct ShellDockView: View {
                         ForEach(Array(items.prefix(9).enumerated()), id: \.element.id) { index, item in
                             shelfCard(item, index: index)
                         }
+                        // WP9.4 溢出提示：filtered > 9 时右端弱胶囊，出口指回主面板
+                        if items.count > 9 {
+                            Button {
+                                HistoryPanelController.shared.show()
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Text("+\(items.count - 9)")
+                                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(RubickTheme.muted(scheme))
+                                    Text("主面板看全部")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(RubickTheme.muted(scheme).opacity(0.8))
+                                }
+                                .frame(width: 64, height: 78)
+                                .background(RoundedRectangle(cornerRadius: 9).strokeBorder(RubickTheme.hairline(scheme), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     // 顶部留白容纳激活卡抬升 + 快捷工具条
                     .padding(.top, 44)
