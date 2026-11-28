@@ -345,6 +345,36 @@ final class HistoryStore: ObservableObject {
         }
     }
 
+    /// 批量删除（可撤销）：逐条快照图片数据，删除后返回恢复闭包。
+    /// 恢复去重守卫（同 id / 同文本 / 同 contentHash 已存在则跳过该条）、
+    /// 按各自被删时的 index 升序回插（原位恢复）、trim/save/notify。
+    func removeManyUndoable(_ ids: Set<String>) -> (() -> Void)? {
+        guard !ids.isEmpty else { return nil }
+        let snapshots = items.enumerated()
+            .filter { ids.contains($0.element.id) }
+            .map { (index: $0.offset, item: $0.element,
+                    imageData: $0.element.imageFile.flatMap { try? Data(contentsOf: imagesDir.appendingPathComponent($0)) }) }
+        guard !snapshots.isEmpty else { return nil }
+        removeMany(ids)
+        return { [weak self] in
+            guard let self else { return }
+            // 升序回插：位置靠前的先回，后续插入落在其后，原位恢复才稳定
+            for snap in snapshots.sorted(by: { $0.index < $1.index }) {
+                let item = snap.item
+                guard !self.items.contains(where: {
+                    $0.id == item.id || (item.kind == .text && $0.kind == .text && $0.text == item.text) ||
+                    (item.kind == .image && item.contentHash != nil && $0.contentHash == item.contentHash)
+                }) else { continue }
+                if let file = item.imageFile, let imageData = snap.imageData {
+                    do { try imageData.write(to: self.imagesDir.appendingPathComponent(file), options: .atomic) }
+                    catch { continue }
+                }
+                self.items.insert(item, at: min(snap.index, self.items.count))
+            }
+            self.trim(); self.save(); self.notify()
+        }
+    }
+
     /// 批量删除（多选操作）
     func removeMany(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }

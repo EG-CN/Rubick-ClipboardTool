@@ -28,7 +28,13 @@ final class Toast {
     /// duration：结果类提示 1.8s；失败/引导类请用 showImportant（5s，长文案读得完）
     func show(_ text: String, kind: ToastKind = .success, duration: TimeInterval = 1.8,
               action: ToastAction? = nil) {
-        currentAction = action
+        // 交互规范第 5 条：动作点击后 Toast 必须隐藏（内部处理，调用方只给裸 handler）
+        currentAction = action.map { a in
+            ToastAction(title: a.title) { [weak self] in
+                a.handler()
+                self?.hide()
+            }
+        }
         if panel == nil {
             let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 34),
                             styleMask: [.borderless, .nonactivatingPanel],

@@ -473,12 +473,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     func deleteSelected() {
         let items = filteredItems()
         guard items.indices.contains(selectedIndex) else { return }
-        let item = items[selectedIndex]
-        store.remove(item.id)
-        if selectedIndex >= filteredItems().count { selectedIndex = max(0, filteredItems().count - 1) }
-        if filteredItems().isEmpty { selectedIndex = -1 }
-        notifySelection()
-        Toast.shared.show("已删除该条历史")
+        delete(items[selectedIndex])
     }
 
     func activate(at index: Int, copyOnly: Bool = false) {
@@ -500,13 +495,14 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         delete(items[index])
     }
 
-    /// 按条目删除（闭包捕获 id 而非 index：后台新入册导致列表重排时不会删错条目）
+    /// 按条目删除（闭包捕获 id 而非 index）：可撤销——5 秒内嵌「撤销」，原位恢复
     func delete(_ item: ClipboardItem) {
-        store.remove(item.id)
+        guard let undo = store.removeUndoable(item.id) else { return }
         if selectedIndex >= filteredItems().count { selectedIndex = max(0, filteredItems().count - 1) }
         if filteredItems().isEmpty { selectedIndex = -1 }
         notifySelection()
-        Toast.shared.show("已删除该条历史")
+        Toast.shared.show("已删除该条历史", duration: 5,
+                          action: ToastAction(title: "撤销") { undo() })
     }
 
     /// 设置/移除条目标签
@@ -514,14 +510,15 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
         store.setTag(tag, id: id)
     }
 
-    /// 批量删除多选条目（⌘点击勾选，筛选行尾批量操作）
+    /// 批量删除多选条目（⌘点击勾选）：可撤销——5 秒内嵌「撤销」，原位恢复
     func deleteMultiSelection() {
         let ids = panelState.multiSelection
         guard !ids.isEmpty else { return }
-        store.removeMany(ids)
+        guard let undo = store.removeManyUndoable(ids) else { return }
         panelState.multiSelection = []
         resetSelection()
-        Toast.shared.show("已删除 \(ids.count) 条")
+        Toast.shared.show("已删除 \(ids.count) 条", duration: 5,
+                          action: ToastAction(title: "撤销") { undo() })
     }
 
     /// 点选：复制到剪贴板 → 还原焦点 →（可选）自动粘贴
