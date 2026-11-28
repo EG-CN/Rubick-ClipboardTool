@@ -67,7 +67,10 @@ final class AnnotateModel: ObservableObject {
     @Published var fillOpacity: CGFloat = 0.35 // 高亮透明度
     @Published var highlightEllipse: Bool = false // 高亮形状
     @Published var annotations: [Annotation] = []
-    @Published var redoStack: [Annotation] = []
+    @Published var redoStack: [[Annotation]] = []
+    /// 选中模型（WP6：与 Inline 画布 selectedID 同名同义）
+    @Published var selectedID: UUID?
+    private var undoStack: [[Annotation]] = []
     @Published var textEditing: (id: UUID, position: CGPoint)?
     @Published var textDraft = ""
     @Published var imageRect: CGRect = .zero
@@ -76,20 +79,103 @@ final class AnnotateModel: ObservableObject {
     weak var panelTextView: NSTextView?
 
     func commit(_ a: Annotation) {
+        undoStack.append(annotations)   // 状态快照：单删中间笔后 undo 链依旧完整
         annotations.append(a)
+        redoStack.removeAll()
+    }
+
+    /// 拖移/删除前的检查点（动作本体不再压栈）
+    func checkpoint() {
+        undoStack.append(annotations)
         redoStack.removeAll()
     }
 
     func undo() {
         textEditing = nil
-        guard let last = annotations.popLast() else { return }
-        redoStack.append(last)
+        guard let prev = undoStack.popLast() else { return }
+        redoStack.append(annotations)
+        annotations = prev
+        selectedID = nil
     }
 
     func redo() {
         textEditing = nil
-        guard let last = redoStack.popLast() else { return }
-        annotations.append(last)
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(annotations)
+        annotations = next
+        selectedID = nil
+    }
+
+    // MARK: 选中模型（WP6）
+
+    /// ⌫/Delete：删除当前选中（入状态快照 undo 栈）
+    func deleteSelected() {
+        guard let sid = selectedID, annotations.contains(where: { $0.id == sid }) else { return }
+        checkpoint()
+        annotations.removeAll { $0.id == sid }
+        selectedID = nil
+    }
+
+    /// 选中图形整体平移（检查点由视图在拖移首次改变时压入）
+    func moveSelected(by delta: CGPoint) {
+        guard let sid = selectedID,
+              let i = annotations.firstIndex(where: { $0.id == sid }) else { return }
+        var a = annotations[i]
+        a.rect.origin.x += delta.x
+        a.rect.origin.y += delta.y
+        for idx in a.points.indices {
+            a.points[idx].x += delta.x
+            a.points[idx].y += delta.y
+        }
+        a.startPoint.x += delta.x
+        a.startPoint.y += delta.y
+        a.endPoint.x += delta.x
+        a.endPoint.y += delta.y
+        annotations[i] = a
+    }
+
+    /// Esc 逐层退出的阶段（交互规范铁律 1）：供键监听执行 + 测试断言顺序
+    enum EditorEscStage { case closeSidePanel, clearSelection, resetTool, undoStroke, cancelEditor }
+    func nextEscStage() -> EditorEscStage {
+        if sidePanelText != nil { return .closeSidePanel }
+        if selectedID != nil { return .clearSelection }
+        if tool != nil { return .resetTool }
+        if !annotations.isEmpty { return .undoStroke }
+        return .cancelEditor
+    }
+
+    /// 形状命中（归一化坐标，自上而下）：rect 系用外扩包含，pen/arrow 用点到折线/线段距离
+    func hitShape(at p: CGPoint) -> Annotation? {
+        for a in annotations.reversed() {
+            guard a.tool != .text else { continue }
+            switch a.tool {
+            case .arrow:
+                if Self.distToSegment(p, a.startPoint, a.endPoint) < 0.012 { return a }
+            case .pen:
+                if a.points.count > 1 {
+                    for k in 0..<(a.points.count - 1) where Self.distToSegment(p, a.points[k], a.points[k + 1]) < 0.012 {
+                        return a
+                    }
+                } else if a.points.count == 1, hypot(p.x - a.points[0].x, p.y - a.points[0].y) < 0.012 {
+                    return a
+                }
+            default:
+                let pad = 0.012
+                if CGRect(x: a.rect.minX - pad, y: a.rect.minY - pad,
+                          width: a.rect.width + pad * 2, height: a.rect.height + pad * 2).contains(p) {
+                    return a
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func distToSegment(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let len2 = dx * dx + dy * dy
+        guard len2 > 0 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
+        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
     var sidePanelText: String? {
@@ -377,11 +463,20 @@ final class AnnotationController {
             }
             if ak.matches(.confirm, event: event) { self.confirm(); return nil }
             if ak.matches(.confirm, event: event) { self.confirm(); return nil }
+            // ⌫/Delete 删除当前选中（交互规范铁律 4；含前向删除 117）
+            if event.keyCode == 51 || event.keyCode == 117, model.selectedID != nil {
+                model.deleteSelected()
+                return nil
+            }
             if ak.matches(.cancel, event: event) {
-                // Esc 三段式：有标注先撤图形，撤完才退出编辑器（原图已在剪贴板，不丢工作）。
-                if model.sidePanelText != nil { model.closeSidePanel() }
-                else if !model.annotations.isEmpty { model.undo() }
-                else { self.cancel() }
+                // Esc 逐层退出（交互规范铁律 1）：选中 → 工具 → 撤图形 → 关编辑器
+                switch model.nextEscStage() {
+                case .closeSidePanel: model.closeSidePanel()
+                case .clearSelection: model.selectedID = nil
+                case .resetTool: model.tool = nil
+                case .undoStroke: model.undo()
+                case .cancelEditor: self.cancel()
+                }
                 return nil
             }
             if ak.matches(.undo, event: event) { model.undo(); return nil }
@@ -705,6 +800,11 @@ struct AnnotateEditorView: View {
     @State private var hoveredButton: String?
     @State private var dragTextID: UUID?
     @State private var dragTextStart: CGPoint?
+    // WP6 选中拖移
+    @State private var dragMoveID: UUID?
+    @State private var dragMoveStart: CGPoint?
+    @State private var dragMoveLast: CGPoint?
+    @State private var moveCheckpointed = false
     @FocusState private var textFocused: Bool
 
     @ObservedObject private var keys = AnnotateKeyConfig.shared
@@ -728,6 +828,16 @@ struct AnnotateEditorView: View {
                 Canvas { ctx, _ in
                     for a in model.annotations
                     where model.textEditing?.id != a.id { drawPreview(&ctx, a, imageRect: imageRect) }
+                    // WP6 选中高亮：1.5pt 主色包围盒 + 外圈虚线（恒暗浮层主色）
+                    if let sid = model.selectedID, let a = model.annotations.first(where: { $0.id == sid }) {
+                        let r = selectionBBox(a, imageRect: imageRect)
+                        let accent = Color(nsColor: RubickTheme.nsAccent(dark: true))
+                        ctx.stroke(Path(roundedRect: r, cornerRadius: 3),
+                                   with: .color(accent), lineWidth: 1.5)
+                        ctx.stroke(Path(r.insetBy(dx: -3, dy: -3)),
+                                   with: .color(accent.opacity(0.7)),
+                                   style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
                     if model.tool == .pen && penPath.count > 1 {
                         var a = Annotation(tool: .pen)
                         a.points = penPath
@@ -778,6 +888,19 @@ struct AnnotateEditorView: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
                         let p = clamp(v.startLocation)
+                        // WP6：无工具时命中图形 → 选中并进入拖移；空白 → 取消选中
+                        if dragStart == nil, dragTextID == nil, dragMoveID == nil, model.tool == nil {
+                            let hit = model.hitShape(at: normalize(p))
+                            if hit != nil {
+                                dragMoveID = hit?.id
+                                dragMoveLast = p
+                                moveCheckpointed = false
+                                model.selectedID = hit?.id
+                                model.commitText()
+                                return
+                            }
+                            model.selectedID = nil
+                        }
                         // 首次按下：仅未选工具或文字工具时才命中已有文字 → 拖动它；
                         // 否则形状工具从文字上起笔会被劫持成拖字
                         if dragStart == nil, dragTextID == nil,
@@ -793,6 +916,17 @@ struct AnnotateEditorView: View {
                             model.updateTextPosition(id: id, to: normalize(clamp(v.location)))
                             return
                         }
+                        // WP6：选中图形整体拖移（首次位移压检查点，增量平移）
+                        if let id = dragMoveID {
+                            if !moveCheckpointed { model.checkpoint(); moveCheckpointed = true }
+                            let now = clamp(v.location)
+                            let last = dragMoveLast ?? dragMoveStart ?? now
+                            let delta = CGPoint(x: (now.x - last.x) / max(displaySize.width, 1),
+                                                y: (now.y - last.y) / max(displaySize.height, 1))
+                            dragMoveLast = now
+                            model.moveSelected(by: delta)
+                            return
+                        }
                         model.commitText()
                         dragStart = dragStart ?? p
                         dragCurrent = clamp(v.location)
@@ -806,6 +940,11 @@ struct AnnotateEditorView: View {
                         }
                     }
                     .onEnded { v in
+                        if dragMoveID != nil {
+                            // 单击保持选中（<6pt 未拖）；拖动已完成整体移动
+                            dragMoveID = nil; dragMoveLast = nil; moveCheckpointed = false
+                            return
+                        }
                         if let id = dragTextID {
                             let moved = hypot(v.location.x - (dragTextStart?.x ?? v.location.x),
                                               v.location.y - (dragTextStart?.y ?? v.location.y))
@@ -947,6 +1086,24 @@ struct AnnotateEditorView: View {
                 }
                 .onEnded { _ in grabOffset = nil }
         )
+    }
+
+    /// 选中包围盒（视图点坐标；文字/序号零尺寸锚点按内容展开）
+    private func selectionBBox(_ a: Annotation, imageRect: CGRect) -> CGRect {
+        var r = CGRect(x: a.rect.minX * imageRect.width,
+                       y: a.rect.minY * imageRect.height,
+                       width: a.rect.width * imageRect.width,
+                       height: a.rect.height * imageRect.height)
+        if a.rect.width < 2 || a.rect.height < 2 {
+            if a.tool == .text {
+                let size = textSize(a.text, fontSize: a.fontSize)
+                r = CGRect(x: r.minX, y: r.minY - size.height, width: size.width, height: size.height)
+            } else {
+                let rad = a.fontSize * 0.75
+                r = r.insetBy(dx: -rad, dy: -rad)
+            }
+        }
+        return r.insetBy(dx: -4, dy: -4)
     }
 
     /// 命中检测：点是否落在已提交的文字上
