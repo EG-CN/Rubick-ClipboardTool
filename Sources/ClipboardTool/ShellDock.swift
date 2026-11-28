@@ -272,10 +272,10 @@ struct ShellDockView: View {
                 .padding(.top, 5)
         }
         .padding(7)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.984, green: 0.976, blue: 0.961)))
+        .background(RoundedRectangle(cornerRadius: 9).fill(RubickPhysical.polaroidPaper))
         .overlay(
             RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(isActive ? RubickTheme.primary(scheme) : Color.black.opacity(0.18), lineWidth: isActive ? 2 : 0.8)
+                .strokeBorder(isActive ? RubickTheme.primary(scheme) : RubickPhysical.polaroidPaperStroke, lineWidth: isActive ? 2 : 0.8)
         )
         .shadow(color: .black.opacity(0.5), radius: 9, y: 5)
     }
@@ -364,12 +364,12 @@ struct ShellDockView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.1, green: 0.1, blue: 0.1))
+                    .foregroundStyle(RubickPhysical.captionText)
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Text(meta)
                     .font(.system(size: 8.5, design: .monospaced))
-                    .foregroundStyle(Color(red: 0.4, green: 0.4, blue: 0.4))
+                    .foregroundStyle(RubickPhysical.captionMeta)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
@@ -391,11 +391,11 @@ struct ShellDockView: View {
         Group {
             switch variant {
             case .chrome:
-                LinearGradient(colors: [Color(white: 0.88), Color(white: 0.6)], startPoint: .top, endPoint: .bottom)
+                RubickPhysical.clipChrome
             case .emerald:
-                LinearGradient(colors: [RubickTheme.emerald, RubickTheme.emerald.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                RubickPhysical.clipEmerald
             case .brass:
-                LinearGradient(colors: [Color(red: 0.96, green: 0.78, blue: 0.36), Color(red: 0.85, green: 0.6, blue: 0.16)], startPoint: .top, endPoint: .bottom)
+                RubickPhysical.clipBrass
             }
         }
         .frame(width: 16, height: 14)

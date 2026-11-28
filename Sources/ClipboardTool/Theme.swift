@@ -158,6 +158,35 @@ enum RubickTheme {
     }
 }
 
+// MARK: - 物理件色板（拍立得相纸/夹子/麻绳/木钉：纯装饰实物，恒定不随亮暗翻转）
+// 与 UI 主题（RubickTheme）分离；ShellDock 与 SettingsController 预览共用，
+// 消除两处相纸漂移（0.984 vs 0.957，以 ShellDock 为准）。验收白名单包含本文件。
+
+enum RubickPhysical {
+    /// 拍立得相纸
+    static let polaroidPaper = Color(red: 0.984, green: 0.976, blue: 0.961)
+    /// 相纸描边（闲置态）
+    static let polaroidPaperStroke = Color.black.opacity(0.18)
+    /// 相纸图注文字 / 元信息
+    static let captionText = Color(red: 0.1, green: 0.1, blue: 0.1)
+    static let captionMeta = Color(red: 0.4, green: 0.4, blue: 0.4)
+    /// 夹子三变体渐变（铬 / 祖母绿珐琅 / 黄铜）
+    static let clipChrome = LinearGradient(colors: [Color(white: 0.88), Color(white: 0.6)],
+                                           startPoint: .top, endPoint: .bottom)
+    static let clipEmerald = LinearGradient(colors: [Color(hex: 0x10B981), Color(hex: 0x10B981).opacity(0.55)],
+                                            startPoint: .top, endPoint: .bottom)
+    static let clipBrass = LinearGradient(colors: [Color(red: 0.96, green: 0.78, blue: 0.36),
+                                                   Color(red: 0.85, green: 0.6, blue: 0.16)],
+                                          startPoint: .top, endPoint: .bottom)
+    /// 麻绳三股（与 Clothesline 实绳同源：暗股/主股/亮股）
+    static let hempRope = Color(red: 0.56, green: 0.48, blue: 0.34)
+    static let hempRopeDark = Color(red: 0.38, green: 0.30, blue: 0.18)
+    static let hempRopeLight = Color(red: 0.79, green: 0.71, blue: 0.55)
+    /// 木钉（钉体 / 金属圈边）
+    static let pegWood = Color(red: 0.55, green: 0.33, blue: 0.12)
+    static let pegWoodRim = Color(red: 0.85, green: 0.64, blue: 0.25)
+}
+
 extension Color {
     init(hex: UInt32) {
         self.init(.sRGB,

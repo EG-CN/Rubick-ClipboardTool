@@ -757,19 +757,19 @@ struct SettingsView: View {
                             p.addQuadCurve(to: CGPoint(x: w * 0.944, y: h * 0.34),
                                            control: CGPoint(x: w * 0.5, y: h * 0.64))
                         }
-                        .stroke(Color(red: 0.553, green: 0.431, blue: 0.275), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .stroke(RubickPhysical.hempRope, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
                         Path { p in
                             p.move(to: CGPoint(x: w * 0.056, y: h * 0.34))
                             p.addQuadCurve(to: CGPoint(x: w * 0.944, y: h * 0.34),
                                            control: CGPoint(x: w * 0.5, y: h * 0.64))
                         }
-                        .stroke(Color(red: 0.831, green: 0.639, blue: 0.451).opacity(0.6),
+                        .stroke(RubickPhysical.hempRopeLight.opacity(0.6),
                                 style: StrokeStyle(lineWidth: 1.1, dash: [3, 3]))
                         // 两端木锚钉
                         ForEach([w * 0.056, w * 0.944], id: \.self) { px in
-                            Circle().fill(Color(red: 0.55, green: 0.33, blue: 0.12).opacity(0.85))
+                            Circle().fill(RubickPhysical.pegWood.opacity(0.85))
                                 .frame(width: 9, height: 9)
-                                .overlay(Circle().strokeBorder(Color(red: 0.85, green: 0.64, blue: 0.25).opacity(0.6), lineWidth: 1))
+                                .overlay(Circle().strokeBorder(RubickPhysical.pegWoodRim.opacity(0.6), lineWidth: 1))
                                 .shadow(color: .black.opacity(0.7), radius: 2, y: 1.5)
                                 .position(x: px, y: h * 0.34)
                         }
@@ -799,11 +799,11 @@ struct SettingsView: View {
             Group {
                 switch clip {
                 case .chrome:
-                    LinearGradient(colors: [Color(white: 0.86), Color(white: 0.62)], startPoint: .top, endPoint: .bottom)
+                    RubickPhysical.clipChrome
                 case .emerald:
-                    LinearGradient(colors: [RubickTheme.emerald.opacity(0.9), RubickTheme.emerald.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+                    RubickPhysical.clipEmerald
                 case .gold:
-                    LinearGradient(colors: [Color(red: 0.96, green: 0.78, blue: 0.36), Color(red: 0.85, green: 0.60, blue: 0.16)], startPoint: .top, endPoint: .bottom)
+                    RubickPhysical.clipBrass
                 }
             }
             .frame(width: 13, height: 15)
@@ -840,11 +840,11 @@ struct SettingsView: View {
                 .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.1), lineWidth: 0.6))
                 Text(caption)
                     .font(.system(size: 7, design: .monospaced))
-                    .foregroundStyle(Color.black.opacity(0.6))
+                    .foregroundStyle(RubickPhysical.captionText)
                     .lineLimit(1)
             }
             .padding(5)
-            .background(RoundedRectangle(cornerRadius: 3).fill(Color(red: 0.957, green: 0.945, blue: 0.918)))
+            .background(RoundedRectangle(cornerRadius: 3).fill(RubickPhysical.polaroidPaper))
             .shadow(color: .black.opacity(0.55), radius: active ? 10 : 7, y: 5)
             .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(active ? RubickTheme.emerald.opacity(0.35) : .clear, lineWidth: 1))
         }
