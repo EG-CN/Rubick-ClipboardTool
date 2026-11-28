@@ -470,6 +470,15 @@ final class CaptureController {
                 NotificationCenter.default.post(name: .init("cbt.captureConfirm"), object: nil)
                 return nil
             }
+            // WP7b.2 方向键微调：←↑→↓ 1pt、+⇧ 10pt（Esc/↵ 同通知管道，视图侧应用）
+            if [123, 124, 125, 126].contains(event.keyCode) {
+                let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+                let dx: CGFloat = event.keyCode == 123 ? -step : (event.keyCode == 124 ? step : 0)
+                let dy: CGFloat = event.keyCode == 126 ? -step : (event.keyCode == 125 ? step : 0)   // 视图坐标 y 向下
+                NotificationCenter.default.post(name: .init("cbt.captureNudge"),
+                                                object: nil, userInfo: ["dx": dx, "dy": dy])
+                return nil
+            }
             return event
         }
 
@@ -481,6 +490,14 @@ final class CaptureController {
             } else if event.keyCode == 36 || event.keyCode == 76 {
                 DispatchQueue.main.async {
                     NotificationCenter.default.post(name: .init("cbt.captureConfirm"), object: nil)
+                }
+            } else if [123, 124, 125, 126].contains(event.keyCode) {
+                let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+                let dx: CGFloat = event.keyCode == 123 ? -step : (event.keyCode == 124 ? step : 0)
+                let dy: CGFloat = event.keyCode == 126 ? -step : (event.keyCode == 125 ? step : 0)
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .init("cbt.captureNudge"),
+                                                    object: nil, userInfo: ["dx": dx, "dy": dy])
                 }
             }
         }
@@ -632,6 +649,9 @@ struct CaptureOverlayView: View {
     @State private var pendingSelection: CGRect?
     @State private var resizeBase: CGRect?
     @State private var resizeHandle: SelHandle?
+    // WP7b：待确认选区整体拖移
+    @State private var dragMoveStart: CGPoint?
+    @State private var moveBase: CGRect?
 
     enum SelHandle: CaseIterable {
         case tl, t, tr, l, r, bl, b, br
@@ -671,6 +691,13 @@ struct CaptureOverlayView: View {
 
     /// 当前生效选区
     private var selectionRect: CGRect? { dragSelection ?? pendingSelection }
+
+    /// 刘海避让（WP7b）：选区所在屏的安全区顶，不足 14pt 取 14pt
+    private func notchTop(for sel: CGRect) -> CGFloat {
+        let g = globalRect(sel)
+        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: g.midX, y: g.midY)) }
+        return max(screen?.safeAreaInsets.top ?? 0, 14)
+    }
 
     private func confirmPending() {
         guard let sel = pendingSelection, sel.width > 3, sel.height > 3 else { return }
@@ -730,7 +757,7 @@ struct CaptureOverlayView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(Capsule().fill(.black.opacity(0.7)))
-                    .position(x: sel.minX + 6, y: max(sel.minY - 15, 14))
+                    .position(x: sel.minX + 6, y: max(sel.minY - 15, notchTop(for: sel)))
                     .allowsHitTesting(false)
             } else if session.hoverWindowViewFrame == nil && dragStart == nil && pendingSelection == nil {
                 hintPill(hintText)
@@ -797,16 +824,39 @@ struct CaptureOverlayView: View {
                 .padding(.vertical, 5)
                 .background(Capsule().fill(.black.opacity(0.72)))
                 .position(x: min(max(sel.midX, 130), unionRect.width - 130),
-                          y: sel.maxY + 26 > unionRect.height - 16 ? max(sel.minY - 28, 20) : sel.maxY + 26)
+                          y: sel.maxY + 26 > unionRect.height - 16 ? max(sel.minY - 28, notchTop(for: sel) + 6) : sel.maxY + 26)
             }
         }
         .contentShape(Rectangle())
         .onReceive(NotificationCenter.default.publisher(for: .init("cbt.captureConfirm"))) { _ in
             confirmPending()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .init("cbt.captureNudge"))) { note in
+            // WP7b.2 方向键微调应用（视图坐标 y 向下；越界钳制在合成画布内）
+            guard let sel = pendingSelection,
+                  let dx = note.userInfo?["dx"] as? CGFloat,
+                  let dy = note.userInfo?["dy"] as? CGFloat else { return }
+            var moved = sel
+            moved.origin.x = min(max(moved.origin.x + dx, 0), unionRect.width - moved.width)
+            moved.origin.y = min(max(moved.origin.y + dy, 0), unionRect.height - moved.height)
+            pendingSelection = moved
+        }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { v in
+                    // WP7b.1：待确认态整体拖移（手柄手势子视图优先，缩放不受影响）
+                    if let sel = pendingSelection, resizeHandle == nil {
+                        if dragMoveStart == nil {
+                            guard sel.insetBy(dx: -2, dy: -2).contains(v.startLocation) else { return }
+                            dragMoveStart = v.startLocation
+                            moveBase = sel
+                        }
+                        var moved = moveBase!
+                        moved.origin.x = min(max(moved.origin.x + v.location.x - dragMoveStart!.x, 0), unionRect.width - moved.width)
+                        moved.origin.y = min(max(moved.origin.y + v.location.y - dragMoveStart!.y, 0), unionRect.height - moved.height)
+                        pendingSelection = moved
+                        return
+                    }
                     guard pendingSelection == nil else { return }   // 待确认态不再起框
                     dragStart = dragStart ?? v.startLocation
                     dragCurrent = v.location
@@ -814,9 +864,12 @@ struct CaptureOverlayView: View {
                 .onEnded { v in
                     // 手柄拖拽中：主手势的 onEnded 一律忽略（防双手势竞争误清选区）
                     if resizeHandle != nil || resizeBase != nil { return }
-                    // 待确认态：点选区外取消；选区内静默（确认走 ✓/↵）
-                    if let sel = pendingSelection {
-                        if !sel.insetBy(dx: -8, dy: -8).contains(v.location) { pendingSelection = nil }
+                    // WP7b：待确认拖移收尾（落定选区保留，确认走 ✓/↵）
+                    if dragMoveStart != nil { dragMoveStart = nil; moveBase = nil; return }
+                    // WP7b.3 空白单击容错：落定选区保留（不 onCancel、不清选区），
+                    // 仅清悬停高亮；重绘走「重选」胶囊
+                    if pendingSelection != nil {
+                        session.hoverWindowViewFrame = nil
                         return
                     }
                     dragCurrent = v.location

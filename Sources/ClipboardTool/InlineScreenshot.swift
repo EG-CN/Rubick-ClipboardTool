@@ -436,7 +436,16 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect, .cursorUpdate], owner: self))
     }
-    override func cursorUpdate(with event: NSEvent) { tool == .select ? NSCursor.arrow.set() : NSCursor.crosshair.set() }
+    override func cursorUpdate(with event: NSEvent) {
+        // WP7：选择工具下光标在选区内（且不在标注上）→ closeHand 拖移语义；手柄光标逻辑保留
+        if tool == .select, let s = document.state.selection {
+            let p = convert(event.locationInWindow, from: nil)
+            let onMark = document.state.marks.contains(where: { markBounds($0).contains(p) })
+            if s.contains(p), !onMark { NSCursor.openHand.set(); return }
+            NSCursor.arrow.set(); return
+        }
+        NSCursor.crosshair.set()
+    }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // 工具条是手动 wantsLayer 的毛玻璃视图：layer 默认 1x 采样会把整个工具条（含图标）
@@ -863,7 +872,9 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
                 }
             }
             let sizeText = "\(Int(selection.width)) × \(Int(selection.height))" as NSString
-            sizeText.draw(at: CGPoint(x: selection.minX + 4, y: min(bounds.maxY - 24, selection.maxY + 5)), withAttributes: [.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.medium), .foregroundColor:NSColor.white, .backgroundColor:NSColor.black.withAlphaComponent(0.7)])
+            // 刘海避让（WP7）：贴顶标签让出安全区（不足 14pt 取 14pt），避免被刘海吞掉
+            let notch = max(window?.screen?.safeAreaInsets.top ?? 0, 14)
+            sizeText.draw(at: CGPoint(x: selection.minX + 4, y: min(bounds.maxY - notch - 2, selection.maxY + 5)), withAttributes: [.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.medium), .foregroundColor:NSColor.white, .backgroundColor:NSColor.black.withAlphaComponent(0.7)])
             if let selectedID, let mark = document.state.marks.first(where: { $0.id == selectedID }) {
                 RubickTheme.nsAccent(dark: true).setStroke(); NSBezierPath(rect: markBounds(mark).insetBy(dx: -3, dy: -3)).stroke()
                 if case .magnifier(let lens) = mark {
@@ -909,7 +920,12 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         start = p; dragBefore = document.state; movingID = nil; handle = nil; pendingTextEditID = nil
         guard let selection = document.state.selection else { return }
         if tool == .select, let i = handlePoints(selection).firstIndex(where: { hypot($0.x-p.x,$0.y-p.y) <= 12 }) { handle = i; return }
-        guard selection.contains(p) else { start = nil; return }
+        guard selection.contains(p) else {
+            // WP7 空白单击容错：已确认选区后误点选区外不取消会话，仅清除窗口 hover 高亮
+            if hoverRect != nil { hoverRect = nil; needsDisplay = true }
+            start = nil
+            return
+        }
         if let mark = document.state.marks.reversed().first(where: {
             let editable: Bool
             switch $0 {
@@ -1138,6 +1154,22 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         // 编号说明补位到 8（序号工具已按用户决策移除）
         if event.charactersIgnoringModifiers == "8", event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty {
             tool = .note;selectedID=nil;refresh();return
+        }
+        // 方向键微调选区（WP7）：1pt，+⇧ 10pt；走画布 keyDown（辅助功能授权后 Esc/↵ 同路径）
+        if document.state.selection != nil,
+           [123, 124, 125, 126].contains(event.keyCode),
+           event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+            let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+            var s = document.state.selection!
+            switch event.keyCode {
+            case 123: s.origin.x -= step   // ←
+            case 124: s.origin.x += step   // →
+            case 126: s.origin.y += step   // ↑（画布坐标 y 向上）
+            case 125: s.origin.y -= step   // ↓
+            default: break
+            }
+            document.setSelection(s)
+            refresh(); return
         }
         if keys.matches(.undo,event:event) {undoAction();return}
         if keys.matches(.redo,event:event) {redoAction();return}
