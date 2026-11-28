@@ -278,6 +278,7 @@ struct SettingsView: View {
         .frame(minWidth: 800, idealWidth: 840, maxWidth: .infinity, minHeight: 550, idealHeight: 590, maxHeight: .infinity)
         // 稿为不透明黑曜石（obsidian-900）——behind-window 毛玻璃会把桌面内容透进来
         .background(RubickTheme.panelBase(scheme))
+        .rimSignature()
         .tint(RubickTheme.primary(scheme))
         .onAppear {
             autoLaunch = SMAppService.mainApp.status == .enabled
@@ -407,13 +408,14 @@ struct SettingsView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
+                        // WP11.1 featured 胶囊：暗 emerald 20%/.5 边/#8CF0CB 字；亮 13%/.4 边/#0C5B3C 字
                         .background(RoundedRectangle(cornerRadius: 9).fill(pane == p
-                                                                           ? RubickTheme.primary(scheme).opacity(0.14)
+                                                                           ? Color(nsColor: RubickTheme.nsSolid(dark: scheme == .dark, alpha: scheme == .dark ? 0.20 : 0.13))
                                                                            : Color.clear))
                         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(pane == p
-                                                                                ? RubickTheme.primary(scheme).opacity(0.25)
+                                                                                ? Color(nsColor: RubickTheme.nsAccent(dark: scheme == .dark, alpha: scheme == .dark ? 0.5 : 0.4))
                                                                                 : .clear, lineWidth: 1))
-                        .foregroundStyle(pane == p ? RubickTheme.primary(scheme) : RubickTheme.muted(scheme))
+                        .foregroundStyle(pane == p ? RubickTheme.navFeaturedText(scheme) : RubickTheme.muted(scheme))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -507,11 +509,15 @@ struct SettingsView: View {
         .padding(.bottom, 4)
     }
 
+    /// WP11.1 玻璃分组行（spec §10：暗 white 3.5%/white 6% 边；亮 white 65%/black 6% 边）
     private func settingCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.025)))
+            .background(RoundedRectangle(cornerRadius: RubickTheme.radiusXL)
+                .fill(scheme == .dark ? Color.white.opacity(0.035) : Color.white.opacity(0.65)))
+            .overlay(RoundedRectangle(cornerRadius: RubickTheme.radiusXL)
+                .strokeBorder(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06), lineWidth: 1))
             .padding(.horizontal, 2)
     }
 
@@ -569,7 +575,7 @@ struct SettingsView: View {
     }
 
     private func overviewHeading(_ text: String) -> some View {
-        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+        RubickSectionHeader(zh: text)
             .padding(.bottom, 10)
     }
 
@@ -619,13 +625,11 @@ struct SettingsView: View {
                     HStack {
                         Text("外观").font(.system(size: 14))
                         Spacer()
-                        Picker("", selection: themeBinding) {
-                            Text("跟随系统").tag("system")
-                            Text("浅色").tag("light")
-                            Text("深色").tag("dark")
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 220)
+                        RubickSegmented(titles: ["跟随系统", "浅色", "深色"],
+                                        selection: Binding(get: {
+                                            ["system", "light", "dark"].firstIndex(of: themeBinding.wrappedValue) ?? 0
+                                        }, set: { themeBinding.wrappedValue = ["system", "light", "dark"][$0] }))
+                            .frame(width: 220)
                     }
                 }
             }
@@ -998,10 +1002,7 @@ struct SettingsView: View {
     private var canvasSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             clotheslineLivePreview
-            Text("悬挂画布交互 (CANVAS DYNAMICS)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .kerning(1.1)
-                .foregroundStyle(RubickTheme.muted(scheme))
+            RubickSectionHeader(zh: "悬挂画布交互", en: "Canvas Dynamics")
                 .padding(.horizontal, 2)
             VStack(spacing: 0) {
                 canvasRow(badge: "Haptic", title: "触觉反馈",
@@ -1082,14 +1083,11 @@ struct SettingsView: View {
                 settingCard {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("面板形态").font(.system(size: 14))
-                        Picker("面板形态", selection: $panelForm) {
-                            Text("原生").tag("panel")
-                            Text("Dock").tag("dock")
-                            Text("随手夹").tag("clothesline")
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 320)
+                        RubickSegmented(titles: ["原生", "Dock", "随手夹"],
+                                        selection: Binding(get: {
+                                            ["panel", "dock", "clothesline"].firstIndex(of: panelForm) ?? 0
+                                        }, set: { panelForm = ["panel", "dock", "clothesline"][$0] }))
+                            .frame(width: 320)
                         .onChange(of: panelForm) { _ in
                             ClipboardPresentation.apply()   // 副作用保留；写值由 @AppStorage 承担
                         }
@@ -1189,12 +1187,11 @@ struct SettingsView: View {
                         HStack {
                             Text("翻译引擎").font(.system(size: 14))
                             Spacer()
-                            Picker("", selection: $translateEngine) {
-                                Text("Apple 离线").tag("apple")
-                                Text("大模型").tag("llm")
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 180)
+                            RubickSegmented(titles: ["Apple 离线", "大模型"],
+                                            selection: Binding(get: {
+                                                ["apple", "llm"].firstIndex(of: translateEngine) ?? 0
+                                            }, set: { translateEngine = ["apple", "llm"][$0] }))
+                                .frame(width: 180)
 
                         }
                         HStack {
@@ -1289,13 +1286,11 @@ struct SettingsView: View {
                         HStack {
                             Text("截图模式").font(.system(size: 14))
                             Spacer()
-                            Picker("", selection: $captureMode) {
-                                Text("自动").tag("auto")
-                                Text("自绘选框").tag("custom")
-                                Text("系统框选").tag("system")
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 220)
+                            RubickSegmented(titles: ["自动", "自绘选框", "系统框选"],
+                                            selection: Binding(get: {
+                                                ["auto", "custom", "system"].firstIndex(of: captureMode) ?? 0
+                                            }, set: { captureMode = ["auto", "custom", "system"][$0] }))
+                                .frame(width: 220)
 
                         }
                         Text("自动与自绘模式使用拉比克原地标注；系统框选仅在主动选择时启用。")
@@ -1303,14 +1298,11 @@ struct SettingsView: View {
                         HStack {
                             Text("延时截图").font(.system(size: 14))
                             Spacer()
-                            Picker("", selection: $delaySeconds) {
-                                Text("1 秒").tag(1)
-                                Text("3 秒").tag(3)
-                                Text("5 秒").tag(5)
-                                Text("10 秒").tag(10)
-                            }
-                            .pickerStyle(.segmented)
-                            .frame(width: 220)
+                            RubickSegmented(titles: ["1 秒", "3 秒", "5 秒", "10 秒"],
+                                            selection: Binding(get: {
+                                                [1, 3, 5, 10].firstIndex(of: delaySeconds) ?? 1
+                                            }, set: { delaySeconds = [1, 3, 5, 10][$0] }))
+                                .frame(width: 220)
 
                         }
                         Toggle("长截图（实验性）", isOn: $longShot)

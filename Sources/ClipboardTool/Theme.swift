@@ -151,6 +151,10 @@ enum RubickTheme {
         dark ? NSColor(calibratedRed: 0.078, green: 0.086, blue: 0.122, alpha: 0.94 * alpha)
              : NSColor.white.withAlphaComponent(0.93 * alpha)
     }
+    /// WP11.1 设置窗 featured 导航选中文字色（spec §10：暗 #8CF0CB / 亮 #0C5B3C）
+    static func navFeaturedText(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x8CF0CB) : Color(hex: 0x0C5B3C)
+    }
     /// 玻璃描边（AppKit 手绘侧镜像 glassBorder(scheme)：dark=white10% / light=black12%）
     static func nsGlassBorder(dark: Bool, alpha: CGFloat = 1) -> NSColor {
         dark ? NSColor.white.withAlphaComponent(0.10 * alpha)
@@ -207,6 +211,36 @@ enum RubickPhysical {
     static var hempRopeLight: Color { Color(nsColor: nsHempRopeLight) }
     static var pegWood: Color { Color(nsColor: nsPegWood) }
     static var pegWoodRim: Color { Color(nsColor: nsPegWoodRim) }
+}
+
+// MARK: - 签名缘光（WP11.1：一条光线贯穿——顶部缘光 hairline + 底部环境辉光）
+
+struct RimSignatureModifier: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                // 顶部缘光 hairline：左右 inset 14、中心主色 0.5 渐变
+                LinearGradient(colors: [.clear,
+                                        Color(nsColor: RubickTheme.nsAccent(dark: scheme == .dark, alpha: 0.5)),
+                                        .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 1)
+                    .padding(.horizontal, 14)
+            }
+            .overlay(alignment: .bottom) {
+                // 底部环境辉光：26px、主色 7%
+                LinearGradient(colors: [Color(nsColor: RubickTheme.nsAccent(dark: scheme == .dark, alpha: 0.07)), .clear],
+                               startPoint: .bottom, endPoint: .top)
+                    .frame(height: 26)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    /// 签名缘光（WP11.1）：面板类界面统一使用（主面板除外，已有渐变描边）
+    func rimSignature() -> some View { modifier(RimSignatureModifier()) }
 }
 
 extension Color {
