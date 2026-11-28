@@ -207,6 +207,9 @@ final class LongShotStripView: NSView {
     }
 }
 
+/// 滚动方向（WP12.1 双向化）：down = 页面向下滚（内容上移，偏移为正）；up = 向上滚（内容下移，偏移为负）
+enum StitchDirection { case down, up }
+
 /// 拼接纯函数引擎：在相邻两帧之间做行对齐（可单测）
 enum StitchEngine {
 
@@ -257,21 +260,36 @@ enum StitchEngine {
         }
     }
 
-    /// 返回 next 相对 prev 的滚动行数。向下滚 s 行 ⟺ 内容上移，next 顶部锚 prev 下方：
-    /// 关系为 next[r] == prev[r + s]。只搜正向（方向锁：长截图不存在反向拼接，
-    /// 且正向限定可避免周期性内容在同余位移上的假对齐）。0 = 无滚动；nil = 对齐失败。
-    static func scrollOffset(prev: Sampler, next: Sampler, maxSearch: Int = 600, stickyHeight: Int = 0) -> Int? {
+    /// 返回 next 相对 prev 的滚动行数（带符号）。向下滚 s 行 ⟺ 内容上移，next[r] == prev[r + s]（s>0）；
+    /// 向上滚 s 行 ⟺ 内容下移，同式成立且 s<0。0 = 无滚动；nil = 对齐失败。
+    /// 锚行镜像：向下避开吸顶条（图顶下方起采）；向上避开吸底条（图底上方止采）。
+    /// 限定单方向搜索可避免周期性内容在同余位移上的假对齐。
+    static func scrollOffset(prev: Sampler, next: Sampler, maxSearch: Int = 600,
+                             stickyHeight: Int = 0, direction: StitchDirection = .down) -> Int? {
         let anchorRows = 30
         let anchorBase = max(40, stickyHeight + 8)
-        for s in 0...maxSearch {
-            guard anchorBase + s + anchorRows < next.height,
-                  anchorBase + s + anchorRows < prev.height else { break }
-            var matched = 0
-            var r = anchorBase
-            while r < anchorBase + anchorRows {
-                if next.rowEquals(r, in: prev, r + s) { matched += 1 }
-                r += 3
+        // 锚行（索引 next 帧行号，步长 3 采 10 行）：down 自图顶 anchorBase 起；up 镜像至图底上方止
+        let rows: [Int]
+        switch direction {
+        case .down:
+            rows = Array(stride(from: anchorBase, to: anchorBase + anchorRows, by: 3))
+        case .up:
+            let bottomEdge = prev.height - anchorBase
+            rows = Array(stride(from: max(0, bottomEdge - anchorRows), to: max(0, bottomEdge), by: 3))
+        }
+        guard let firstAnchor = rows.first, firstAnchor < next.height else { return nil }
+        for i in 0...maxSearch {
+            let s = direction == .down ? i : -i
+            // 越界即停：更大 |s| 同样无效（down 撞图底 / up 撞图顶）
+            switch direction {
+            case .down:
+                guard anchorBase + s + anchorRows < next.height,
+                      anchorBase + s + anchorRows < prev.height else { return nil }
+            case .up:
+                guard firstAnchor + s >= 0 else { return nil }
             }
+            var matched = 0
+            for r in rows where next.rowEquals(r, in: prev, r + s) { matched += 1 }
             // 10 个锚行里 ≥7 吻合即认为对齐（容忍滚动期间的小动画）
             if matched >= 7 { return s }
         }
