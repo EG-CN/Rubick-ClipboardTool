@@ -1,29 +1,50 @@
 import SwiftUI
+import AppKit
 
-// MARK: - RubickBoard 主题（「秘黑奥术」Arcane Obsidian，Stitch 2026-10-06 方案落地）
-// 设计语言：✦ 星徽 + Newsreader 衬线气质 + 机械键帽 + 祖母绿三阶荧光；
-// 暗色=秘黑奥术（#101419 底 + 祖母绿辉光），亮色=晨雾纸墨（保留 Arcane Paper）。
+// MARK: - RubickBoard 主题 v2（「秘黑奥术」Arcane Obsidian · 2026-11-28 单源化）
+// 设计语言：✦ 星徽 + 衬线品牌字 + 机械键帽 + 祖母绿三阶荧光；
+// 暗色=秘黑奥术，亮色=晨雾纸墨（v2 起全界面认真适配）。
+// 规则：任何文件不得写字面色值，一律取用本文件（见 docs/交互规范-2026-11-28.md「颜色单源」）。
 // 完整规格见 docs/UI方向-ArcaneObsidian-设计系统.md
 
 enum RubickTheme {
-    // 暗色（Arcane Obsidian：秘黑奥术）
+    // ── 主色三阶（祖母绿）──
+    /// 浅色环境主色（纸面墨绿）
+    static let emerald = Color(hex: 0x23845B)
+    /// 暗色环境主色（Arcane Phosphor 荧光）
+    static let emeraldBright = Color(hex: 0x34D399)
+    /// 实心填充/徽章（双模式通用）
+    static let emeraldSolid = Color(hex: 0x10B981)
+
+    // ── 暗色表面 ──
     static let darkBackground = Color(hex: 0x101419)
-    static let darkSurfaceContainer = Color(hex: 0x181C21)  // container-low
-    static let darkSurfaceHigh = Color(hex: 0x262A30)       // container-high
+    static let darkSurfaceContainer = Color(hex: 0x181C21)
+    static let darkSurfaceHigh = Color(hex: 0x262A30)
     static let darkOnSurface = Color(hex: 0xE0E2EA)
-    static let darkOnSurfaceVariant = Color(hex: 0x94A3B8)  // Text Muted
-    static let darkOutline = Color(hex: 0x2E343C)           // outline_variant（中性蓝灰）
+    static let darkOnSurfaceVariant = Color(hex: 0x94A3B8)
+    static let darkOutline = Color(hex: 0x2E343C)
 
-    // 强调色（祖母绿三阶：Core/Phosphor/Verdant）
-    static let emerald = Color(hex: 0x23845B)       // 浅色（纸面墨绿）
-    static let emeraldBright = Color(hex: 0x34D399) // 暗色（Arcane Phosphor）
-
-    // 浅色（Arcane Paper：纸白）
+    // ── 亮色表面（晨雾纸墨）──
     static let lightText = Color(hex: 0x23281F)
     static let lightMuted = Color(hex: 0x8A9188)
+    static let lightBackground = Color(hex: 0xFBFCFA)
+    static let lightSidebar = Color(hex: 0xF1F4EF)
+    static let lightOutline = Color(hex: 0xD8DED6)
+
+    // ── scheme-aware 取用 ──
 
     static func primary(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? emeraldBright : emerald
+    }
+    static func success(_ scheme: ColorScheme) -> Color { primary(scheme) }
+    static func warning(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0xFBBF24) : Color(hex: 0xB45309)
+    }
+    static func danger(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0xF87171) : Color(hex: 0xB91C1C)
+    }
+    static func info(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x60A5FA) : Color(hex: 0x2563EB)
     }
     static func onSurface(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkOnSurface : lightText
@@ -41,9 +62,26 @@ enum RubickTheme {
     static func hairline(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? darkOutline : Color.black.opacity(0.08)
     }
+    /// 设置窗/大面板基底
+    static func panelBase(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x101116) : lightBackground
+    }
+    /// 设置窗侧栏
+    static func panelSidebar(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x0A0B0E) : lightSidebar
+    }
+    /// 浮层玻璃底（状态菜单/Toast/Dock 托盘）
+    static func glassFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(hex: 0x14161F).opacity(0.94) : Color.white.opacity(0.93)
+    }
+    /// 浮层玻璃描边
+    static func glassBorder(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.1) : Color.black.opacity(0.1)
+    }
+
     /// 面板底衬（奥术夜幕/黎明：顶部极光渐变 + 基底色，垫在材质后透出）
     static func panelAurora(_ scheme: ColorScheme) -> some View {
-        let base = scheme == .dark ? Color(hex: 0x101419) : Color(hex: 0xFBFCFA)
+        let base = scheme == .dark ? Color(hex: 0x101419) : lightBackground
         let glowTop = scheme == .dark ? Color(hex: 0x17362B) : Color(hex: 0xD9EBDB)
         return ZStack {
             base
@@ -58,6 +96,60 @@ enum RubickTheme {
     static func panelGradientBorder(_ scheme: ColorScheme) -> LinearGradient {
         LinearGradient(colors: [primary(scheme).opacity(0.35), primary(scheme).opacity(0.04)],
                        startPoint: .top, endPoint: .bottom)
+    }
+
+    // ── 字体（品牌=衬线 New York；正文=SF；数据/键帽=mono。自定义字体落地时只改此处）──
+
+    static func brandFont(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
+        .system(size: size, weight: weight, design: .serif)
+    }
+
+    // ── 圆角/间距 token（新代码使用；存量按触碰渐进收敛）──
+    static let radiusS: CGFloat = 5
+    static let radiusM: CGFloat = 8
+    static let radiusL: CGFloat = 12
+    static let radiusXL: CGFloat = 16
+
+    // ── AppKit 手绘取用（状态菜单/晾衣绳/长截图等 NSView 场景）──
+
+    /// 当前是否暗色外观（跟随系统与设置里的外观选择）
+    static func currentIsDark() -> Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    /// 荧光强调色（描边/文字点缀）
+    static func nsAccent(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        dark ? NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: alpha)
+             : NSColor(srgbRed: 0.137, green: 0.518, blue: 0.357, alpha: alpha)   // #23845B
+    }
+    /// 荧光弱化文字（比强调色更亮一档，用于暗底上的绿字）
+    static func nsAccentBright(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        dark ? NSColor(calibratedRed: 0.45, green: 0.93, blue: 0.71, alpha: alpha)
+             : NSColor(srgbRed: 0.02, green: 0.588, blue: 0.412, alpha: alpha)    // #059669
+    }
+    /// 实心填充（徽章/开关/选中胶囊）
+    static func nsSolid(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: alpha)          // #10B981
+    }
+    /// 危险/破坏性
+    static func nsDanger(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        dark ? NSColor(srgbRed: 1, green: 0.55, blue: 0.5, alpha: alpha)
+             : NSColor(srgbRed: 0.737, green: 0.11, blue: 0.11, alpha: alpha)     // #BC1C1C
+    }
+    /// 主文字
+    static func nsTitle(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        dark ? NSColor(calibratedWhite: 0.9, alpha: alpha)
+             : NSColor(srgbRed: 0.137, green: 0.157, blue: 0.122, alpha: alpha)   // #23281F
+    }
+    /// 弱文字
+    static func nsMuted(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        dark ? NSColor(calibratedWhite: 0.45, alpha: alpha)
+             : NSColor(srgbRed: 0.54, green: 0.57, blue: 0.53, alpha: alpha)      // #8A9188
+    }
+    /// 玻璃底
+    static func nsGlassFill(dark: Bool, alpha: CGFloat = 1) -> NSColor {
+        dark ? NSColor(calibratedRed: 0.078, green: 0.086, blue: 0.122, alpha: 0.94 * alpha)
+             : NSColor.white.withAlphaComponent(0.93 * alpha)
     }
 }
 
