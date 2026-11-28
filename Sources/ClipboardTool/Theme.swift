@@ -223,6 +223,24 @@ extension View {
     func rimSignature() -> some View { modifier(RimSignatureModifier()) }
 }
 
+// MARK: - 签名缘光 AppKit 版（WP12.2：长截图控制条/HUD 等手绘 NSView 场景，与 SwiftUI 版同语言）
+
+enum RimSignatureNS {
+    /// 顶部缘光 hairline（左右 inset 14、中心主色 0.5 渐变）+ 底部环境辉光（26px、主色 7%）
+    static func draw(in bounds: NSRect, dark: Bool) {
+        let accent = RubickTheme.nsAccent(dark: dark)
+        // 顶部缘光 hairline：左→中→右渐隐
+        let hairRect = NSRect(x: bounds.minX + 14, y: bounds.maxY - 1,
+                              width: max(0, bounds.width - 28), height: 1)
+        NSGradient(colors: [accent.withAlphaComponent(0), accent.withAlphaComponent(0.5), accent.withAlphaComponent(0)])?
+            .draw(in: hairRect, angle: 0)
+        // 底部环境辉光：自底向上渐隐
+        let glowRect = NSRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 26)
+        NSGradient(colors: [accent.withAlphaComponent(0.07), accent.withAlphaComponent(0)])?
+            .draw(in: glowRect, angle: 90)
+    }
+}
+
 extension Color {
     init(hex: UInt32) {
         self.init(.sRGB,

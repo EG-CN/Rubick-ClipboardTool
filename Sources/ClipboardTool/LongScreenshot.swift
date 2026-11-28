@@ -22,36 +22,105 @@ enum FileTrace {
     }
 }
 
-/// 长截图进度 HUD：区域下方进度胶囊 + 右侧实时拼接预览条。
+/// 长截图进度 HUD：区域下方控制条 + 右侧实时拼接预览条。
 /// 面板都在选区矩形之外，不会被拍进帧里；非激活、不拦截鼠标。
-/// 滚动控制模式：手动 = 用户自己滚页面（默认，由人控制）；自动 = 程序匀速注入滚动。
+/// 滚动控制模式：手动 = 用户自己滚页面（默认，由人控制）；自动 = 程序按所选方向注入滚动（WP12 微信式）。
 enum LongShotMode { case manual, auto }
+
+// MARK: - 状态机（WP12.2 微信式方向控制；引擎接线在 12.3）
+// idle → running(dir) ⇄ paused；running(dir) → edge(dir)（该方向到底/到顶自动停）。
+// edge 只允许换向重启（另一方向）或完成；paused 的「继续」回 lastDirection。
+
+enum LongShotState: Equatable {
+    case idle
+    case running(StitchDirection)
+    case paused
+    case edge(StitchDirection)
+}
+
+/// 控制条按钮动作（控制条 → LongScreenshot 控制器）
+enum LongShotBarAction {
+    case direction(StitchDirection)
+    case pauseResume
+    case finish
+    case cancel
+}
+
+struct LongShotStateMachine {
+    private(set) var state: LongShotState = .idle
+    /// 暂停后「继续」回到的方向
+    private(set) var lastDirection: StitchDirection = .down
+
+    /// 方向按钮：idle / paused / edge(另一方向) 可启动；running 与 edge(同向) 拒绝
+    mutating func start(_ d: StitchDirection) -> Bool {
+        switch state {
+        case .idle, .paused:
+            state = .running(d); lastDirection = d; return true
+        case .running:
+            return false
+        case .edge(let e):
+            guard e != d else { return false }
+            state = .running(d); lastDirection = d; return true
+        }
+    }
+
+    /// 暂停 ⇄ 继续（继续回 lastDirection）
+    mutating func togglePause() -> Bool {
+        switch state {
+        case .running(let d):
+            lastDirection = d; state = .paused; return true
+        case .paused:
+            state = .running(lastDirection); return true
+        case .idle, .edge:
+            return false
+        }
+    }
+
+    /// 反向 = 暂停后换向（running(d) → running(d')，d'≠d）
+    mutating func reverse(_ d: StitchDirection) -> Bool {
+        guard case .running(let cur) = state, cur != d else { return false }
+        state = .running(d); lastDirection = d; return true
+    }
+
+    /// 对齐引擎判定该方向已到底/到顶 → 自动停止采集
+    mutating func markEdge(_ d: StitchDirection) -> Bool {
+        guard case .running(let cur) = state, cur == d else { return false }
+        state = .edge(d); return true
+    }
+
+    /// 完成：任意态允许（idle = 仅首帧）
+    mutating func finish() -> Bool { true }
+}
 
 final class LongShotHUD {
     static let shared = LongShotHUD()
     private var pillPanel: NSPanel?
     private var stripPanel: NSPanel?
-    private var pillView: LongShotPillView?
+    private var barView: LongShotControlBarView?
     private var stripView: LongShotStripView?
     private var tick: Timer?
     private(set) var mode: LongShotMode = .manual
+    /// 控制条动作出口（LongScreenshot 控制器接线）
+    var onBarAction: ((LongShotBarAction) -> Void)?
 
     private init() {}
 
     func show(rect: CGRect, screen: NSScreen) {
         hide()
         let screenFrame = screen.frame
-        // 进度胶囊：默认在区域下方 16pt，贴底时翻到区域上方；水平夹紧屏内。
-        let pillSize = CGSize(width: 540, height: 46)
+        // 控制条：默认在区域下方 16pt，贴底时翻到区域上方；水平夹紧屏内。
+        let pillSize = CGSize(width: 560, height: 46)
         let pillX = min(max(rect.midX - pillSize.width / 2, screenFrame.minX + 12), screenFrame.maxX - pillSize.width - 12)
         var pillY = rect.minY - pillSize.height - 18
         if pillY < screenFrame.minY + 8 { pillY = rect.maxY + 18 }
         let pillFrame = CGRect(x: pillX, y: pillY, width: pillSize.width, height: pillSize.height)
-        let pv = LongShotPillView(frame: CGRect(origin: .zero, size: pillSize))
+        let pv = LongShotControlBarView(frame: CGRect(origin: .zero, size: pillSize))
+        pv.onAction = { [weak self] action in self?.onBarAction?(action) }
         let pp = Self.makePanel(frame: pillFrame)
+        pp.acceptsMouseMovedEvents = true
         pp.contentView = pv
         pp.orderFrontRegardless()
-        pillPanel = pp; pillView = pv
+        pillPanel = pp; barView = pv
 
         // 拼接预览条：区域右侧 22pt（放不下换左侧），高度贴合区域并钳到屏内。
         let stripWidth: CGFloat = 280
@@ -74,8 +143,22 @@ final class LongShotHUD {
 
     func setMode(_ m: LongShotMode) {
         mode = m
-        pillView?.mode = m
+        barView?.mode = m
         stripView?.mode = m
+    }
+
+    /// 状态机状态推送到控制条 + 预览条（edge 徽章文案）
+    func setState(_ s: LongShotState) {
+        barView?.state = s
+        stripView?.edgeText = Self.edgeLabel(s)
+    }
+
+    private static func edgeLabel(_ s: LongShotState) -> String? {
+        switch s {
+        case .edge(.down): return "已到底"
+        case .edge(.up): return "已到顶"
+        default: return nil
+        }
     }
 
     private static func makePanel(frame: CGRect) -> NSPanel {
@@ -88,68 +171,194 @@ final class LongShotHUD {
     }
 
     func update(frames: Int, totalPx: Int, percent: Double, preview: CGImage?) {
-        pillView?.stitchedCount = frames
+        barView?.stitchedCount = frames
         stripView?.update(preview: preview, percent: percent, totalPx: totalPx)
-    }
-
-    func markBottom() {
-        pillView?.bottomReached = true
     }
 
     func hide() {
         tick?.invalidate(); tick = nil
         pillPanel?.orderOut(nil); stripPanel?.orderOut(nil)
-        pillPanel = nil; stripPanel = nil; pillView = nil; stripView = nil
+        pillPanel = nil; stripPanel = nil; barView = nil; stripView = nil
     }
 }
 
-/// 进度胶囊：旋转指示 + 已拼接层数 + 快捷键提示；页面到底时切换文案。
-final class LongShotPillView: NSView {
-    var stitchedCount = 0 { didSet { needsDisplay = true } }
-    var bottomReached = false { didSet { needsDisplay = true } }
-    var phase: CGFloat = 0 { didSet { needsDisplay = true } }
+/// 控制条（WP12.2 微信式方向控制）：玻璃底 + 签名缘光 + 状态驱动按钮（mouseDown 命中 + hover 提亮）。
+/// idle=选方向 / running=反向·暂停·完成 / paused=方向·继续·完成 / edge=徽章+另一方向·完成；
+/// 手动模式=提示+完成/Esc（滚动节奏归用户）。面板 nonactivating，不抢焦点。
+final class LongShotControlBarView: NSView {
+    var state: LongShotState = .idle { didSet { needsDisplay = true } }
     var mode: LongShotMode = .manual { didSet { needsDisplay = true } }
+    var stitchedCount = 0 { didSet { needsDisplay = true } }
+    var phase: CGFloat = 0 { didSet { needsDisplay = true } }
+    var onAction: ((LongShotBarAction) -> Void)?
 
     override var isFlipped: Bool { true }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let pill = bounds
-        let path = NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2)
-        NSColor(calibratedWhite: 0.05, alpha: 0.9).setFill(); path.fill()
-        NSColor(calibratedWhite: 1, alpha: 0.12).setStroke(); path.lineWidth = 1; path.stroke()
-        // 旋转弧
-        let center = CGPoint(x: 26, y: pill.height / 2)
-        let arc = NSBezierPath()
-        arc.appendArc(withCenter: center, radius: 8, startAngle: phase * 240, endAngle: phase * 240 + 270, clockwise: false)
-        RubickTheme.nsAccent(dark: true, alpha: 1).setStroke()
-        arc.lineWidth = 2.6; arc.lineCapStyle = .round; arc.stroke()
-        // 文案
-        let text: String
-        if bottomReached { text = "已到页面底部 · 正在收尾" }
-        else if mode == .auto { text = "自动滚动中 · 已拼 \(stitchedCount) 屏 · 单击完成" }
-        else { text = "手动滚动中 · 已拼 \(stitchedCount) 屏 · 单击完成 · Esc 取消" }
-        let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = .byTruncatingTail
-        (text as NSString).draw(at: CGPoint(x: 44, y: pill.height / 2 - 8), withAttributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor(calibratedWhite: 0.94, alpha: 1),
-            .paragraphStyle: paragraph
-        ])
-        // 快捷键帽（右对齐）
-        func keycap(_ label: String, rightEdge: CGFloat) -> CGFloat {
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: NSColor(calibratedWhite: 0.85, alpha: 1)]
-            let size = (label as NSString).size(withAttributes: attrs)
-            let width = size.width + 14
-            let box = CGRect(x: rightEdge - width, y: pill.height / 2 - 11, width: width, height: 22)
-            NSColor(calibratedWhite: 1, alpha: 0.09).setFill()
-            NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).fill()
-            NSColor(calibratedWhite: 1, alpha: 0.16).setStroke()
-            NSBezierPath(roundedRect: box, xRadius: 6, yRadius: 6).stroke()
-            (label as NSString).draw(at: CGPoint(x: box.minX + 7, y: box.midY - size.height / 2 + 1), withAttributes: attrs)
-            return box.minX - 8
+    private static let btnFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+
+    private struct BarButton {
+        let action: LongShotBarAction
+        let label: String
+        let enabled: Bool
+        let featured: Bool   // 完成 = featured 语言（主操作）
+    }
+    private struct LaidButton { let button: BarButton; let rect: NSRect }
+
+    private var buttons: [BarButton] {
+        if mode == .manual {
+            return [BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true),
+                    BarButton(action: .cancel, label: "✕ Esc", enabled: true, featured: false)]
         }
-        var edge = pill.maxX - 18
-        edge = keycap("Esc 取消", rightEdge: edge)
-        _ = keycap("↵ 完成", rightEdge: edge)
+        switch state {
+        case .idle:
+            return [BarButton(action: .direction(.up), label: "▲ 上滚", enabled: true, featured: false),
+                    BarButton(action: .direction(.down), label: "▼ 下滚", enabled: true, featured: false),
+                    BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true),
+                    BarButton(action: .cancel, label: "✕ Esc", enabled: true, featured: false)]
+        case .running(let d):
+            let other: StitchDirection = d == .down ? .up : .down
+            return [BarButton(action: .direction(other), label: other == .up ? "反向 ▲" : "反向 ▼", enabled: true, featured: false),
+                    BarButton(action: .pauseResume, label: "‖ 暂停", enabled: true, featured: false),
+                    BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true)]
+        case .paused:
+            return [BarButton(action: .direction(.up), label: "▲ 上滚", enabled: true, featured: false),
+                    BarButton(action: .direction(.down), label: "▼ 下滚", enabled: true, featured: false),
+                    BarButton(action: .pauseResume, label: "▶ 继续", enabled: true, featured: false),
+                    BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true)]
+        case .edge(let d):
+            let other: StitchDirection = d == .down ? .up : .down
+            return [BarButton(action: .direction(other), label: other == .up ? "▲ 上滚" : "▼ 下滚", enabled: true, featured: false),
+                    BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true)]
+        }
+    }
+
+    private var edgeBadge: String? {
+        switch state {
+        case .edge(.down): return "已到底"
+        case .edge(.up): return "已到顶"
+        default: return nil
+        }
+    }
+
+    private var statusText: String {
+        if mode == .manual { return "手动滚动中 · 已拼 \(stitchedCount) 屏" }
+        switch state {
+        case .idle: return "选择滚动方向开始拼接"
+        case .running: return "自动滚动中 · 已拼 \(stitchedCount) 屏"
+        case .paused: return "已暂停 · 已拼 \(stitchedCount) 屏"
+        case .edge: return "已拼 \(stitchedCount) 屏"
+        }
+    }
+
+    private var isSpinning: Bool {
+        if case .running = state, mode == .auto { return true }
+        return false
+    }
+
+    private var hoveredRect: NSRect?
+    private var tracking: NSTrackingArea?
+
+    // ── 布局：按钮从右往左排；edge 徽章再往左（非交互）──
+    private func layoutButtons() -> (buttons: [LaidButton], badgeRect: NSRect?) {
+        var laid: [LaidButton] = []
+        var edge = bounds.maxX - 16
+        for b in buttons.reversed() {
+            let tw = (b.label as NSString).size(withAttributes: [.font: Self.btnFont]).width
+            let rect = CGRect(x: edge - tw - 22, y: (bounds.height - 27) / 2, width: tw + 22, height: 27)
+            laid.append(LaidButton(button: b, rect: rect))
+            edge = rect.minX - 8
+        }
+        var badgeRect: NSRect? = nil
+        if let badge = edgeBadge {
+            let tw = (badge as NSString).size(withAttributes: [.font: Self.btnFont]).width
+            badgeRect = CGRect(x: edge - tw - 18, y: (bounds.height - 24) / 2, width: tw + 18, height: 24)
+        }
+        return (laid.reversed(), badgeRect)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // 玻璃底 + 签名缘光
+        let path = NSBezierPath(roundedRect: bounds, xRadius: 13, yRadius: 13)
+        RubickTheme.nsGlassFill(dark: true).setFill(); path.fill()
+        RubickTheme.nsGlassBorder(dark: true).setStroke(); path.lineWidth = 1; path.stroke()
+        RimSignatureNS.draw(in: bounds, dark: true)
+
+        // running 小转弧（自动采集中）
+        if isSpinning {
+            let center = CGPoint(x: 26, y: bounds.height / 2)
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: center, radius: 7, startAngle: phase * 240, endAngle: phase * 240 + 270, clockwise: false)
+            RubickTheme.nsAccent(dark: true).setStroke()
+            arc.lineWidth = 2.2; arc.lineCapStyle = .round; arc.stroke()
+        }
+        // 状态文字
+        let textX: CGFloat = isSpinning ? 42 : 18
+        (statusText as NSString).draw(at: CGPoint(x: textX, y: bounds.height / 2 - 8), withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .medium),
+            .foregroundColor: NSColor(calibratedWhite: 0.94, alpha: 1)
+        ])
+
+        let (laid, badgeRect) = layoutButtons()
+        for item in laid {
+            drawButton(item.button, rect: item.rect, hovered: item.rect == hoveredRect)
+        }
+        if let br = badgeRect, let badge = edgeBadge {
+            let p = NSBezierPath(roundedRect: br, xRadius: 12, yRadius: 12)
+            RubickTheme.nsSolid(dark: true, alpha: 0.18).setFill(); p.fill()
+            RubickTheme.nsAccent(dark: true, alpha: 0.45).setStroke(); p.lineWidth = 1; p.stroke()
+            let size = (badge as NSString).size(withAttributes: [.font: Self.btnFont])
+            (badge as NSString).draw(at: CGPoint(x: br.midX - size.width / 2, y: br.midY - size.height / 2 + 1),
+                                     withAttributes: [.font: Self.btnFont, .foregroundColor: RubickTheme.nsAccentBright(dark: true)])
+        }
+    }
+
+    private func drawButton(_ b: BarButton, rect: NSRect, hovered: Bool) {
+        let path = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
+        if b.featured {
+            RubickTheme.nsSolid(dark: true, alpha: hovered ? 0.30 : 0.20).setFill(); path.fill()
+            RubickTheme.nsAccent(dark: true, alpha: hovered ? 0.7 : 0.5).setStroke(); path.lineWidth = 1; path.stroke()
+        } else {
+            NSColor(calibratedWhite: 1, alpha: hovered ? 0.11 : 0.08).setFill(); path.fill()
+            NSColor(calibratedWhite: 1, alpha: hovered ? 0.18 : 0.13).setStroke(); path.lineWidth = 1; path.stroke()
+        }
+        let size = (b.label as NSString).size(withAttributes: [.font: Self.btnFont])
+        let textColor = b.featured ? RubickTheme.nsAccentBright(dark: true)
+                                   : NSColor(calibratedWhite: b.enabled ? 0.9 : 0.45, alpha: 1)
+        (b.label as NSString).draw(at: CGPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2 + 1),
+                                   withAttributes: [.font: Self.btnFont, .foregroundColor: textColor])
+    }
+
+    // ── 交互：hover 提亮 + mouseDown 命中（点击只落在按钮上，不再有单击任意处完成）──
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let t = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        let hit = layoutButtons().buttons.first { $0.rect.contains(p) && $0.button.enabled }?.rect
+        if hit != hoveredRect {
+            hoveredRect = hit
+            needsDisplay = true
+            NSCursor.pointingHand.set()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoveredRect != nil { hoveredRect = nil; needsDisplay = true }
+        NSCursor.arrow.set()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        guard let hit = layoutButtons().buttons.first(where: { $0.rect.contains(p) }),
+              hit.button.enabled else { return }
+        FileTrace.log("控制条点击：\(hit.button.label)")
+        onAction?(hit.button.action)
     }
 }
 
@@ -159,6 +368,8 @@ final class LongShotStripView: NSView {
     private var percent: Double = 0
     private var totalPx = 0
     var mode: LongShotMode = .manual { didSet { needsDisplay = true } }
+    /// edge 徽章文案（"已到底"/"已到顶"；nil = 无）
+    var edgeText: String? { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
 
@@ -171,9 +382,10 @@ final class LongShotStripView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let panel = bounds
-        let path = NSBezierPath(roundedRect: panel, xRadius: 12, yRadius: 12)
-        NSColor(calibratedWhite: 0.05, alpha: 0.9).setFill(); path.fill()
-        NSColor(calibratedWhite: 1, alpha: 0.1).setStroke(); path.lineWidth = 1; path.stroke()
+        let path = NSBezierPath(roundedRect: panel, xRadius: 13, yRadius: 13)
+        RubickTheme.nsGlassFill(dark: true).setFill(); path.fill()
+        RubickTheme.nsGlassBorder(dark: true).setStroke(); path.lineWidth = 1; path.stroke()
+        RimSignatureNS.draw(in: panel, dark: true)
         let title = (mode == .auto ? "长截图预览 · 自动" : "长截图预览 · 手动") as NSString
         let titleAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: RubickTheme.nsAccent(dark: true, alpha: 1)]
         title.draw(at: CGPoint(x: panel.midX - title.size(withAttributes: titleAttrs).width / 2, y: 12), withAttributes: titleAttrs)
@@ -201,7 +413,7 @@ final class LongShotStripView: NSView {
         NSBezierPath(roundedRect: bar, xRadius: 2.5, yRadius: 2.5).fill()
         RubickTheme.nsAccent(dark: true, alpha: 1).setFill()
         NSBezierPath(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: max(4, bar.width * CGFloat(percent)), height: 5), xRadius: 2.5, yRadius: 2.5).fill()
-        let info = "\(Int(percent * 100))% · \(totalPx) px" as NSString
+        let info = ("\(Int(percent * 100))% · \(totalPx) px" + (edgeText.map { " · " + $0 } ?? "")) as NSString
         let infoAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: RubickTheme.nsAccent(dark: true, alpha: 1)]
         info.draw(at: CGPoint(x: panel.midX - info.size(withAttributes: infoAttrs).width / 2, y: panel.height - 44), withAttributes: infoAttrs)
     }
@@ -325,6 +537,46 @@ final class LongScreenshot {
     private var captureAnchor = 0
     private var captureScale: CGFloat = 2
 
+    // MARK: - 状态机（WP12.2：控制条 ⇄ 状态机；引擎接线 12.3 收口）
+    private var machine = LongShotStateMachine()
+    private let stateLock = NSLock()
+
+    private func machineState() -> LongShotState {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return machine.state
+    }
+
+    @discardableResult
+    private func mutateMachine(_ fn: (inout LongShotStateMachine) -> Bool) -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        let ok = fn(&machine)
+        if ok { pushState() }
+        return ok
+    }
+
+    private func pushState() {
+        let st = machineState()
+        Task { @MainActor in LongShotHUD.shared.setState(st) }
+    }
+
+    /// 控制条动作入口（主线程回调）
+    private func handleBarAction(_ action: LongShotBarAction) {
+        switch action {
+        case .direction(let d):
+            if mutateMachine({ $0.start(d) }) {
+                FileTrace.log("控制条：启动方向 \(d == .down ? "下" : "上")")
+            }
+        case .pauseResume:
+            if mutateMachine({ $0.togglePause() }) { FileTrace.log("控制条：暂停/继续") }
+        case .finish:
+            FileTrace.log("控制条：完成")
+            finishNow = true
+        case .cancel:
+            FileTrace.log("控制条：取消")
+            cancelled = true
+        }
+    }
+
     private init() {}
 
     var enabled: Bool { UserDefaults.standard.object(forKey: "capture.longShot") as? Bool ?? false }
@@ -360,21 +612,25 @@ final class LongScreenshot {
         captureScale = screen.backingScaleFactor
         let displayID = CGDirectDisplayID(num.uint32Value)
 
+        machine = LongShotStateMachine()
+        if mode == .auto {
+            // WP12.2 过渡：自动模式默认下滚开局（引擎接线 12.3 收口为控制条选向）
+            _ = mutateMachine { $0.start(.down) }
+        }
+
         Toast.shared.hide()
         Toast.shared.showLoading("长截图采集中…")
+        LongShotHUD.shared.onBarAction = { [weak self] in self?.handleBarAction($0) }
         LongShotHUD.shared.show(rect: rect, screen: screen)
         LongShotHUD.shared.setMode(mode)
         FileTrace.log("start rect=\(NSStringFromRect(rect)) mode=\(mode == .auto ? "auto" : "manual")")
 
-        // ⎋ 取消（全局监听：采集期间本应用非激活）；完成手势 = 单击
-        escMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+        // ⎋ 取消 / ⏎ 完成（全局监听：采集期间本应用非激活）。
+        // WP12.2：单击任意处完成废除（误触灾难），只认【完成】按钮 / ⏎。
+        escMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self else { return }
-            if event.type == .leftMouseDown {
-                FileTrace.log("click → 完成")
-                self.finishNow = true
-                return
-            }
             if event.keyCode == 53 { FileTrace.log("keydown: Esc → 取消"); self.cancelled = true }
+            else if event.keyCode == 36 || event.keyCode == 76 { FileTrace.log("keydown: Return → 完成"); self.finishNow = true }
         }
         // 手动模式：滚轮事件精确像素增量——滚动偏移直接度量，零图像匹配
         if mode == .manual { installScrollCapture(rect: rect) }
@@ -547,7 +803,7 @@ final class LongScreenshot {
                 alignFailures = 0
                 if offset == 0 {
                     FileTrace.log("iter \(iteration): 页面到底")
-                    await MainActor.run { LongShotHUD.shared.markBottom() }
+                    await MainActor.run { LongShotHUD.shared.setState(.edge(.down)) }
                     break
                 }
                 lastOffset = offset
