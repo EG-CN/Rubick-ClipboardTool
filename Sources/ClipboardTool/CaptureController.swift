@@ -345,7 +345,7 @@ final class CaptureController {
                             if granted { self?.startCustom() } else { self?.systemFallback() }
                         }
                     } else {
-                        Toast.shared.showImportant("截图失败：\(captureError.localizedDescription)，请重试")
+                        Toast.shared.showFailure("截图失败：\(captureError.localizedDescription)，请重试")
                     }
                 }
             }

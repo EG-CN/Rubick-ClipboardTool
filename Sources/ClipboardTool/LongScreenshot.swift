@@ -377,7 +377,7 @@ final class LongScreenshot {
                     let note = self.clampedToSingleScreen ? "（已限制单屏）" : ""
                     Toast.shared.showImportant("长截图完成\(note)（\(Int(image.size.width))×\(Int(image.size.height))）已进剪贴板")
                 case .failure(let msg):
-                    Toast.shared.showImportant("长截图失败：\(msg)")
+                    Toast.shared.showFailure("长截图失败：\(msg)")
                 case .cancelled:
                     break
                 }

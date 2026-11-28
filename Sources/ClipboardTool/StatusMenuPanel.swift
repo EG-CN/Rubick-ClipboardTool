@@ -244,7 +244,7 @@ final class StatusMenuView: NSView {
         // 玻璃底 + 双态描边
         RubickTheme.nsGlassFill(dark: d).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 16, yRadius: 16).fill()
-        RubickTheme.nsGlassBorder(dark: d, alpha: d ? 1.0 : 1.2).setStroke()
+        RubickTheme.nsGlassBorder(dark: d).setStroke()
         let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 16, yRadius: 16)
         border.lineWidth = 1; border.stroke()
         // 顶部镜面高光：1px 主色渐变（稿 specular rim）

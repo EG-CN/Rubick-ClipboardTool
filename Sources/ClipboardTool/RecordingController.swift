@@ -95,7 +95,7 @@ final class RecordingController: NSObject, SCStreamDelegate {
                 try await beginRecording(rect: rect, screen: screen, displayID: CGDirectDisplayID(num.uint32Value), url: url)
             } catch {
                 recordLog.error("start failed: \(error.localizedDescription)")
-                Toast.shared.showImportant("录屏启动失败：\(error.localizedDescription)")
+                Toast.shared.showFailure("录屏启动失败：\(error.localizedDescription)")
                 stream = nil; recording = nil; isRecording = false
             }
         }
@@ -503,13 +503,13 @@ struct RecordingExportView: View {
             NSWorkspace.shared.activateFileViewerSelecting([out])
             onClose()
         } else {
-            Toast.shared.showImportant("导出失败，请重试或改换格式")
+            Toast.shared.showFailure("导出失败，请重试或改换格式")
         }
     }
 
     private static func exportMP4(asset: AVURLAsset, to out: URL, start: Double, end: Double) async {
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-            await MainActor.run { Toast.shared.showImportant("导出失败：无法创建导出会话") }
+            await MainActor.run { Toast.shared.showFailure("导出失败：无法创建导出会话") }
             return
         }
         session.outputURL = out
@@ -517,7 +517,7 @@ struct RecordingExportView: View {
         session.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                                         end: CMTime(seconds: end, preferredTimescale: 600))
         do { try await session.export(to: out, as: .mp4) }
-        catch { await MainActor.run { Toast.shared.showImportant("导出失败：\(error.localizedDescription)") } }
+        catch { await MainActor.run { Toast.shared.showFailure("导出失败：\(error.localizedDescription)") } }
     }
 
     private static func exportGIF(asset: AVURLAsset, to out: URL, start: Double, end: Double) async {

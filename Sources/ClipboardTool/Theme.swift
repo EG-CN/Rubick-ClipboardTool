@@ -151,10 +151,10 @@ enum RubickTheme {
         dark ? NSColor(calibratedRed: 0.078, green: 0.086, blue: 0.122, alpha: 0.94 * alpha)
              : NSColor.white.withAlphaComponent(0.93 * alpha)
     }
-    /// 玻璃描边（AppKit 手绘侧镜像 glassBorder(scheme)：dark=white10% / light=black10%）
+    /// 玻璃描边（AppKit 手绘侧镜像 glassBorder(scheme)：dark=white10% / light=black12%）
     static func nsGlassBorder(dark: Bool, alpha: CGFloat = 1) -> NSColor {
-        dark ? NSColor.white.withAlphaComponent(0.1 * alpha)
-             : NSColor.black.withAlphaComponent(0.1 * alpha)
+        dark ? NSColor.white.withAlphaComponent(0.10 * alpha)
+             : NSColor.black.withAlphaComponent(0.12 * alpha)
     }
 }
 
