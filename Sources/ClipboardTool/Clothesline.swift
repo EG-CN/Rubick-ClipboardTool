@@ -787,9 +787,16 @@ final class ClotheslineView: NSView, NSDraggingSource {
                      NSColor(calibratedWhite: 0.74 * (1 - dim), alpha: 1),
                      NSColor(calibratedWhite: 0.44 * (1 - dim), alpha: 1)]
         } else {
-            metal = [NSColor(calibratedRed: 0.93 * (1 - dim) + 0.04, green: 0.80 * (1 - dim) + 0.04, blue: 0.42 * (1 - dim), alpha: 1),
-                     NSColor(calibratedRed: 0.72 * (1 - dim), green: 0.55 * (1 - dim), blue: 0.17 * (1 - dim), alpha: 1),
-                     NSColor(calibratedRed: 0.40 * (1 - dim), green: 0.29 * (1 - dim), blue: 0.08 * (1 - dim), alpha: 1)]
+            // 黄铜基色取 RubickPhysical 真值；dim 罩减沿用原算式（r/g +0.04 提亮、b 不提）
+            func tone(_ base: NSColor, lift: CGFloat = 0) -> NSColor {
+                let v = base.usingColorSpace(.deviceRGB)!
+                return NSColor(calibratedRed: v.redComponent * (1 - dim) + lift,
+                               green: v.greenComponent * (1 - dim) + lift,
+                               blue: v.blueComponent * (1 - dim), alpha: 1)
+            }
+            metal = [tone(RubickPhysical.nsClipBrassBody, lift: 0.04),
+                     tone(RubickPhysical.nsClipBrassMid),
+                     tone(RubickPhysical.nsClipBrassBase)]
         }
         let loop = NSBezierPath(roundedRect: CGRect(x: 5, y: 24, width: 22, height: 14), xRadius: 10, yRadius: 7)
         NSColor(calibratedWhite: 0.2 * (1 - dim) + 0.08, alpha: 1).setStroke()
@@ -842,9 +849,9 @@ final class ClotheslineView: NSView, NSDraggingSource {
         for (i, p) in pts.enumerated() { i == 0 ? shadow.move(to: p) : shadow.line(to: p) }
         shadow.lineWidth = 5.2
         NSColor.black.withAlphaComponent(0.14).setStroke(); shadow.stroke()
-        let hempDark = NSColor(calibratedRed: 0.38, green: 0.30, blue: 0.18, alpha: 1)
-        let hemp = NSColor(calibratedRed: 0.56, green: 0.48, blue: 0.34, alpha: 1)
-        let hempLight = NSColor(calibratedRed: 0.79, green: 0.71, blue: 0.55, alpha: 1)
+        let hempDark = RubickPhysical.nsHempRopeDark
+        let hemp = RubickPhysical.nsHempRope
+        let hempLight = RubickPhysical.nsHempRopeLight
         for (k, strand) in [(offset: CGFloat(-1.15), color: hempDark),
                             (offset: CGFloat(0), color: hemp),
                             (offset: CGFloat(1.15), color: hempLight)].enumerated() {
@@ -871,7 +878,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
             i += 6
         }
         tick.lineWidth = 0.8
-        NSColor(calibratedRed: 0.30, green: 0.23, blue: 0.13, alpha: 0.5).setStroke(); tick.stroke()
+        RubickPhysical.nsHempTick.withAlphaComponent(0.5).setStroke(); tick.stroke()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -885,8 +892,8 @@ final class ClotheslineView: NSView, NSDraggingSource {
         drawHempRope(fromX: ropeStart, toX: ropeEnd)
         for x in [ropeStart, ropeEnd] {
             let peg = NSBezierPath(ovalIn: CGRect(x: x - 5, y: 39, width: 10, height: 10))
-            NSGradient(colors: [NSColor(calibratedRed: 0.88, green: 0.74, blue: 0.34, alpha: 1),
-                                NSColor(calibratedRed: 0.42, green: 0.31, blue: 0.08, alpha: 1)])?.draw(in: peg, angle: -70)
+            NSGradient(colors: [RubickPhysical.nsPegWoodTop,
+                                RubickPhysical.nsPegWoodBase])?.draw(in: peg, angle: -70)
             NSColor.black.withAlphaComponent(0.55).setFill()
             NSBezierPath(ovalIn: CGRect(x: x - 1.6, y: 42.4, width: 3.2, height: 3.2)).fill()
         }
@@ -905,11 +912,11 @@ final class ClotheslineView: NSView, NSDraggingSource {
             // 相纸：纵向受光渐变替代平涂，外缘细描边 + 内嵌细线模拟纸厚
             let paper = NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5)
             NSGradient(colors: [NSColor(calibratedWhite: 0.988, alpha: 1),
-                                NSColor(calibratedRed: 0.958, green: 0.948, blue: 0.928, alpha: 1)])?.draw(in: paper, angle: 90)
+                                RubickPhysical.nsPolaroidPaper])?.draw(in: paper, angle: 90)
             NSGraphicsContext.restoreGraphicsState()
             NSGraphicsContext.saveGraphicsState()
             transform.concat()
-            NSColor(calibratedRed: 0.918, green: 0.898, blue: 0.867, alpha: 1).setStroke(); paper.lineWidth = 0.6; paper.stroke()
+            RubickPhysical.nsPolaroidEdge.setStroke(); paper.lineWidth = 0.6; paper.stroke()
             let innerEdge = NSBezierPath(roundedRect: rect.insetBy(dx: 1.4, dy: 1.4), xRadius: 1.8, yRadius: 1.8)
             NSColor.black.withAlphaComponent(0.05).setStroke(); innerEdge.lineWidth = 1; innerEdge.stroke()
             let content = CGRect(x: rect.minX + 10, y: rect.minY + 10, width: rect.width - 20, height: rect.height - 54)
