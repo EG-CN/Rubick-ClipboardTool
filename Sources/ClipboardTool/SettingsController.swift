@@ -558,6 +558,28 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 paneHeader("快捷键", subtitle: "所有快捷键均可自定义。点击「录制」后按下新组合键。")
+                // 录制冲突错误就地显示（交互规范 §5 表单错误第一条屏可见），点击横幅关闭
+                if let err = recorder.errorMessage {
+                    HStack(spacing: 8) {
+                        Image(systemName: "xmark.octagon.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(RubickTheme.danger(scheme))
+                        Text(err)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(RubickTheme.danger(scheme))
+                            .lineLimit(2)
+                        Spacer()
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(RubickTheme.danger(scheme).opacity(0.6))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(RubickTheme.danger(scheme).opacity(0.10)))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(RubickTheme.danger(scheme).opacity(0.25), lineWidth: 1))
+                    .contentShape(Rectangle())
+                    .onTapGesture { recorder.errorMessage = nil }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     sectionLabel("全局快捷键")
                     VStack(spacing: 0) {
@@ -587,11 +609,6 @@ struct SettingsView: View {
                         }
                     }
                     .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
-                }
-                if let err = recorder.errorMessage {
-                    Text(err)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(RubickTheme.danger(scheme))
                 }
                 HStack {
                     Spacer()
