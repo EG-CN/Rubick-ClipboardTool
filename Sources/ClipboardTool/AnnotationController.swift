@@ -40,7 +40,7 @@ struct Annotation: Identifiable, Equatable {
     var rect: CGRect = .zero          // 归一化到图片（原点左上）
     var points: [CGPoint] = []        // 画笔路径（归一化）
     var text: String = ""
-    var colorIndex: Int = 0
+    var colorIndex: Int = RubickSpec.defaultColorIndex
     var lineWidth: CGFloat = 4        // 创建时的显示点宽
     var cornerRadius: CGFloat = 0     // 矩形圆角（显示点，0 = 直角）
     var blockSize: CGFloat = 16       // 马赛克颗粒（像素）
@@ -58,7 +58,7 @@ struct Annotation: Identifiable, Equatable {
 final class AnnotateModel: ObservableObject {
     /// nil = 未选择工具（截图后默认待机，选工具后才可绘制）
     @Published var tool: Annotation.Tool? = nil
-    @Published var colorIndex = 0
+    @Published var colorIndex = RubickSpec.defaultColorIndex
     @Published var lineWidth: CGFloat = 4
     @Published var fontSize: CGFloat = 16
     @Published var cornerRadius: CGFloat = 0
@@ -256,6 +256,8 @@ final class AnnotationController {
     private var model: AnnotateModel?
     private var currentImage: NSImage?
 
+    /// 标注内容色板：用户画在截图上的笔画颜色（红/黄/白/黑为标注内容色，非 UI 主题色）——
+    /// 设计裁决 WP5：保留字面值，不入 RubickTheme/白名单豁免。
     static let palette: [NSColor] = [
         NSColor(red: 0.18, green: 0.80, blue: 0.44, alpha: 1),   // 祖母绿
         NSColor(red: 1.00, green: 0.36, blue: 0.36, alpha: 1),   // 红
@@ -397,7 +399,7 @@ final class AnnotationController {
             }
             let toolMap: [(AnnotateKeyConfig.Action, Annotation.Tool)] = [
                 (.toolRect, .rect), (.toolEllipse, .ellipse), (.toolArrow, .arrow),
-                (.toolPen, .pen), (.toolText, .text), (.toolStep, .step),
+                (.toolPen, .pen), (.toolText, .text),
                 (.toolMosaic, .mosaic), (.toolHighlight, .highlight)
             ]
             for (action, tool) in toolMap where ak.matches(action, event: event) {
@@ -435,7 +437,7 @@ final class AnnotationController {
         if ak.matches(.translate, event: event) { model.translateSideSelection(); return }
         let toolMap: [(AnnotateKeyConfig.Action, Annotation.Tool)] = [
             (.toolRect, .rect), (.toolEllipse, .ellipse), (.toolArrow, .arrow),
-            (.toolPen, .pen), (.toolText, .text), (.toolStep, .step),
+            (.toolPen, .pen), (.toolText, .text),
             (.toolMosaic, .mosaic), (.toolHighlight, .highlight)
         ]
         for (action, tool) in toolMap where ak.matches(action, event: event) {
@@ -759,7 +761,7 @@ struct AnnotateEditorView: View {
                         .padding(.vertical, 5)
                         .frame(width: 240, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.7)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(RubickTheme.emerald, lineWidth: 1))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: RubickTheme.nsAccent(dark: true)), lineWidth: 1))
                         .position(x: min(displaySize.width - 120, max(120, editing.position.x * displaySize.width + 120)),
                                   y: min(displaySize.height - 12, max(14, editing.position.y * displaySize.height + 10)))
                         .onSubmit { model.commitText() }
@@ -905,8 +907,8 @@ struct AnnotateEditorView: View {
         .padding(12)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 14).fill(RubickTheme.darkBackground.opacity(0.97)))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(RubickTheme.emerald.opacity(0.45), lineWidth: 1))
-        .shadow(color: RubickTheme.emerald.opacity(0.35), radius: 18)   // 祖母绿荧光
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.45), lineWidth: 1))
+        .shadow(color: Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.35), radius: 18)   // 祖母绿荧光
         .onAppear {
             model.imageRect = imageRect
             NSCursor.crosshair.set()
@@ -919,7 +921,7 @@ struct AnnotateEditorView: View {
         HStack(spacing: 6) {
             Image(systemName: "pencil.and.outline")
                 .font(.system(size: 10))
-                .foregroundStyle(RubickTheme.emeraldBright)
+                .foregroundStyle(Color(nsColor: RubickTheme.nsAccentBright(dark: true)))
             Text("标注 · 按住此处拖动")
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.7))
@@ -1122,9 +1124,9 @@ struct AnnotateEditorView: View {
                 }
                 divider
                 Picker("", selection: $model.lineWidth) {
-                    Text("细").tag(CGFloat(2))
-                    Text("中").tag(CGFloat(4))
-                    Text("粗").tag(CGFloat(6))
+                    ForEach(RubickSpec.lineWidths.indices, id: \.self) { i in
+                        Text(["细", "中", "粗"][i]).tag(RubickSpec.lineWidths[i])
+                    }
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 88)
@@ -1155,7 +1157,7 @@ struct AnnotateEditorView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 36, height: 32)
                         .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.07)))
-                        .foregroundStyle(Color(red: 0.545, green: 0.584, blue: 0.631))
+                        .foregroundStyle(Color(nsColor: RubickTheme.nsMuted(dark: true)))
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
@@ -1168,8 +1170,8 @@ struct AnnotateEditorView: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .bold))
                         .frame(width: 36, height: 32)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.063, green: 0.725, blue: 0.506)))
-                        .foregroundStyle(Color(red: 0.0, green: 0.22, blue: 0.14))
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: RubickTheme.nsSolid(dark: true))))
+                        .foregroundStyle(Color.black.opacity(0.8))
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.defaultAction)
@@ -1179,10 +1181,10 @@ struct AnnotateEditorView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 16).fill(Color(red: 0.071, green: 0.075, blue: 0.094).opacity(0.92)))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(RubickTheme.emerald.opacity(0.2), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 16).fill(Color(nsColor: RubickTheme.nsGlassFill(dark: true))))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.2), lineWidth: 1))
             .shadow(color: .black.opacity(0.6), radius: 16, y: 8)
-            .shadow(color: RubickTheme.emerald.opacity(0.15), radius: 10)
+            .shadow(color: Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.15), radius: 10)
             // 工具上下文属性（仅需要参数的工具显示，固定槽位不抖动）
             if toolNeedsContextual {
                 HStack(spacing: 8) {
@@ -1190,7 +1192,7 @@ struct AnnotateEditorView: View {
                     Spacer()
                     Text(hoveredHelp ?? "")
                         .font(.system(size: 10))
-                        .foregroundStyle(RubickTheme.emeraldBright)
+                        .foregroundStyle(Color(nsColor: RubickTheme.nsAccentBright(dark: true)))
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 9)
@@ -1215,8 +1217,8 @@ struct AnnotateEditorView: View {
     }
 
     private var hintLine: Text {
-        let gray = Color(red: 0.545, green: 0.584, blue: 0.631)
-        let green = RubickTheme.emeraldBright
+        let gray = Color(nsColor: RubickTheme.nsMuted(dark: true))
+        let green = Color(nsColor: RubickTheme.nsAccentBright(dark: true))
         if let help = hoveredHelp { return Text(help).foregroundStyle(green) }
         return Text("拖过箭头两端可调整指向").foregroundStyle(gray)
             + Text(" · ").foregroundStyle(gray.opacity(0.6))
@@ -1232,10 +1234,10 @@ struct AnnotateEditorView: View {
     /// 图② 主药丸钮：36×36 圆角 9，无描边；悬停白 8%；激活祖母绿 16% 底 + 内环；右下角键帽
     private func pillButtonFrame(_ active: Bool, hovered: Bool) -> some View {
         RoundedRectangle(cornerRadius: 9)
-            .fill(active ? Color(red: 0.063, green: 0.725, blue: 0.506).opacity(0.16)
+            .fill(active ? Color(nsColor: RubickTheme.nsSolid(dark: true)).opacity(0.16)
                   : (hovered ? .white.opacity(0.08) : .clear))
             .overlay(RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(active ? Color(red: 0.31, green: 0.87, blue: 0.64).opacity(0.4) : .clear, lineWidth: 1))
+                .strokeBorder(active ? Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.4) : .clear, lineWidth: 1))
     }
 
     private func pillAction(_ symbol: String, tag: String, help: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
@@ -1244,7 +1246,7 @@ struct AnnotateEditorView: View {
                 .font(.system(size: 13))
                 .frame(width: 32, height: 32)
                 .background(pillButtonFrame(false, hovered: hoveredButton == tag))
-                .foregroundStyle(enabled ? Color(red: 0.765, green: 0.796, blue: 0.831) : .white.opacity(0.28))
+                .foregroundStyle(enabled ? Color(nsColor: RubickTheme.nsTitle(dark: true, alpha: 0.85)) : .white.opacity(0.28))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -1276,17 +1278,17 @@ struct AnnotateEditorView: View {
             }
         case .text:
             Picker("", selection: $model.fontSize) {
-                Text("小").tag(CGFloat(12))
-                Text("中").tag(CGFloat(16))
-                Text("大").tag(CGFloat(22))
+                ForEach(RubickSpec.fontSizes.indices, id: \.self) { i in
+                    Text(["小", "中", "大", "特大"][i]).tag(RubickSpec.fontSizes[i])
+                }
             }
             .pickerStyle(.segmented)
             .frame(width: 110)
         case .step:
             Picker("", selection: $model.fontSize) {
-                Text("小").tag(CGFloat(14))
-                Text("中").tag(CGFloat(18))
-                Text("大").tag(CGFloat(24))
+                ForEach(RubickSpec.fontSizes.indices, id: \.self) { i in
+                    Text(["小", "中", "大", "特大"][i]).tag(RubickSpec.fontSizes[i])
+                }
             }
             .pickerStyle(.segmented)
             .frame(width: 110)
@@ -1361,16 +1363,16 @@ struct AnnotateEditorView: View {
             }
             .frame(width: 32, height: 32)
             .background(pillButtonFrame(active, hovered: hoveredButton == t.symbol))
-            .foregroundStyle(active ? RubickTheme.emeraldBright : Color(red: 0.765, green: 0.796, blue: 0.831))
+            .foregroundStyle(active ? Color(nsColor: RubickTheme.nsAccentBright(dark: true)) : Color(nsColor: RubickTheme.nsTitle(dark: true, alpha: 0.85)))
             .overlay(alignment: .bottomTrailing) {
                 // 右下角键帽小方块（Redesign 稿 -bottom-1 -right-1 w-3.5 h-3.5）
                 if let key = keyForTool(t) {
                     Text(key)
                         .font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .foregroundStyle(active ? Color(red: 0.0, green: 0.22, blue: 0.14) : Color.white.opacity(0.55))
+                        .foregroundStyle(active ? Color.black.opacity(0.8) : Color.white.opacity(0.55))
                         .frame(width: 14, height: 14)
                         .background(RoundedRectangle(cornerRadius: 4)
-                            .fill(active ? RubickTheme.emerald : Color(red: 0.2, green: 0.22, blue: 0.26)))
+                            .fill(active ? Color(nsColor: RubickTheme.nsAccent(dark: true)) : Color(nsColor: RubickTheme.nsGlassFill(dark: true))))
                         .offset(x: 4, y: 4)
                 }
             }
@@ -1382,7 +1384,7 @@ struct AnnotateEditorView: View {
                         .foregroundStyle(Color.white.opacity(0.92))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color(red: 0.05, green: 0.06, blue: 0.08)))
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: RubickTheme.nsGlassFill(dark: true))))
                         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
                         .fixedSize()
                         .offset(y: -26)
@@ -1400,7 +1402,7 @@ struct AnnotateEditorView: View {
     private func keyForTool(_ t: Annotation.Tool) -> String? {
         let map: [Annotation.Tool: AnnotateKeyConfig.Action] = [
             .rect: .toolRect, .ellipse: .toolEllipse, .arrow: .toolArrow,
-            .pen: .toolPen, .text: .toolText, .step: .toolStep,
+            .pen: .toolPen, .text: .toolText,
             .mosaic: .toolMosaic, .highlight: .toolHighlight
         ]
         guard let a = map[t] else { return nil }
@@ -1459,7 +1461,7 @@ struct EditorSidePanel: View {
             HStack(spacing: 8) {
                 Image(systemName: isTranslation ? "character.bubble.fill" : "doc.text.viewfinder")
                     .font(.system(size: 13))
-                    .foregroundStyle(RubickTheme.emeraldBright)
+                    .foregroundStyle(Color(nsColor: RubickTheme.nsAccentBright(dark: true)))
                 Text(isTranslation ? "翻译结果" : "识别文字")
                     .font(.system(size: 13, weight: .bold))
                 if isTranslation {
@@ -1467,8 +1469,8 @@ struct EditorSidePanel: View {
                         .font(.system(size: 9.5))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(RubickTheme.emerald.opacity(0.14)))
-                        .foregroundStyle(RubickTheme.emeraldBright)
+                        .background(Capsule().fill(Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.14)))
+                        .foregroundStyle(Color(nsColor: RubickTheme.nsAccentBright(dark: true)))
                 }
                 Spacer()
                 Button {
@@ -1501,7 +1503,7 @@ struct EditorSidePanel: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .tint(RubickTheme.emerald)
+                .tint(Color(nsColor: RubickTheme.nsAccent(dark: true)))
                 if !isTranslation {
                     Button {
                         model.translateSideSelection()
@@ -1511,7 +1513,7 @@ struct EditorSidePanel: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .tint(RubickTheme.emerald)
+                    .tint(Color(nsColor: RubickTheme.nsAccent(dark: true)))
                 }
                 Button {
                     HistoryStore.shared.addText(text)
@@ -1522,14 +1524,14 @@ struct EditorSidePanel: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .tint(RubickTheme.emerald)
+                .tint(Color(nsColor: RubickTheme.nsAccent(dark: true)))
                 Spacer()
             }
         }
         .padding(12)
         .frame(width: 330)
         .background(RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.82)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RubickTheme.emerald.opacity(0.35), lineWidth: 0.8))
-        .shadow(color: RubickTheme.emerald.opacity(0.2), radius: 10)
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.35), lineWidth: 0.8))
+        .shadow(color: Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.2), radius: 10)
     }
 }

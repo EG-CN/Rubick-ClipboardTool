@@ -105,3 +105,19 @@ final class ToastUpdateKindTests: XCTestCase {
         XCTAssertEqual(toast.currentKind, .success, "hide 后回落默认")
     }
 }
+
+/// WP5：参数单源——两套标注器档位与默认色
+final class RubickSpecTests: XCTestCase {
+    func testLineWidths() {
+        XCTAssertEqual(RubickSpec.lineWidths, [2, 4, 8])
+        XCTAssertTrue(RubickSpec.lineWidths.contains(4), "默认线宽（中=4）必须在档位内")
+    }
+    func testFontSizes() {
+        XCTAssertEqual(RubickSpec.fontSizes, [12, 16, 22, 32])
+    }
+    func testDefaultColorIndexWithinPalette() {
+        XCTAssertTrue(RubickSpec.defaultColorIndex >= 0 && RubickSpec.defaultColorIndex < AnnotationController.palette.count,
+                      "默认标注色索引必须落在调色板内")
+        XCTAssertEqual(RubickSpec.defaultColorIndex, 1, "默认标注色 = 红（设计裁决）")
+    }
+}

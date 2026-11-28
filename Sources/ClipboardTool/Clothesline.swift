@@ -139,24 +139,24 @@ final class ClotheslineDragCatcherView: NSView {
         NSColor(calibratedWhite: 0.05, alpha: 0.88).setFill(); path.fill()
         // 呼吸辉光：外圈柔光随相位起伏（稿 drop-pulse 2s 呼吸）
         let breathe = 0.5 + 0.5 * sin(dashPhase * 0.18)
-        NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 0.08 + 0.10 * CGFloat(breathe)).setStroke()
+        RubickTheme.nsAccent(dark: true, alpha: 0.08 + 0.10 * CGFloat(breathe)).setStroke()
         let glow = NSBezierPath(roundedRect: pill.insetBy(dx: -2.5, dy: -2.5), xRadius: 15, yRadius: 15)
         glow.lineWidth = 5; glow.stroke()
         // 蚂蚁线：虚线相位行进
         let dash = NSBezierPath(roundedRect: pill.insetBy(dx: 1.5, dy: 1.5), xRadius: 12, yRadius: 12)
-        NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 0.9).setStroke()
+        RubickTheme.nsAccent(dark: true, alpha: 0.9).setStroke()
         dash.lineWidth = 1.2; dash.setLineDash([4, 3], count: 2, phase: dashPhase); dash.stroke()
         // 左：翡翠图标块（稿 console 的 file_download 徽块）
         let box = CGRect(x: pill.minX + 20, y: pill.midY - 15, width: 30, height: 30)
-        NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 0.16).setFill()
+        RubickTheme.nsAccent(dark: true, alpha: 0.16).setFill()
         NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
-        NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 0.4).setStroke()
+        RubickTheme.nsAccent(dark: true, alpha: 0.4).setStroke()
         NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).lineWidth = 1; NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).stroke()
         if let icon = NSImage(systemSymbolName: "arrow.down.to.line", accessibilityDescription: "投放")?
             .withSymbolConfiguration(.init(pointSize: 14, weight: .medium)) {
             let tinted = NSImage(size: icon.size, flipped: false) { rect in
                 icon.draw(in: rect)
-                NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 1).set()
+                RubickTheme.nsAccent(dark: true, alpha: 1).set()
                 rect.fill(using: .sourceAtop)
                 return true
             }
@@ -180,7 +180,7 @@ final class ClotheslineDragCatcherView: NSView {
         }
         (mono as NSString).draw(at: CGPoint(x: box.maxX + 12, y: pill.midY + 3), withAttributes: [
             .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-            .foregroundColor: NSColor(calibratedRed: 0.45, green: 0.93, blue: 0.71, alpha: 0.95)
+            .foregroundColor: RubickTheme.nsAccentBright(dark: true, alpha: 0.95)
         ])
     }
     private var receptive: Bool { Self.dragSessionActive && !(isRopeVisible?() ?? false) }
@@ -629,7 +629,8 @@ final class ClotheslineView: NSView, NSDraggingSource {
         updateHover(at: point)
     }
     override func mouseExited(with event: NSEvent) { updateHover(at: CGPoint(x: -1, y: -1)) }
-    private let green = NSColor(calibratedRed: 0.14, green: 0.52, blue: 0.36, alpha: 1)
+    /// 卡片强调绿（已收编 RubickTheme 恒暗浮层主色，WP5）
+    private let green = RubickTheme.nsAccent(dark: true)
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

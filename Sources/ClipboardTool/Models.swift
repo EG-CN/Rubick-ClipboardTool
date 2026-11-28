@@ -44,6 +44,14 @@ extension Notification.Name {
 
 /// 历史数据落盘于 ~/Library/Application Support/ClipboardTool/
 /// v0.1 骨架用 JSON 索引 + PNG 文件；后续可平滑迁移到 SQLite 索引（功能清单 7.2）
+/// 两套标注器共用参数档位（交互规范「参数单源」：不允许一处 2/4/6 另一处 2/4/8）
+enum RubickSpec {
+    static let lineWidths: [CGFloat] = [2, 4, 8]
+    static let fontSizes: [CGFloat] = [12, 16, 22, 32]
+    /// 默认标注色：调色板[1] = 红（设计裁决 WP5；两套标注器统一）
+    static let defaultColorIndex = 1
+}
+
 final class HistoryStore: ObservableObject {
     static let shared = HistoryStore()
 

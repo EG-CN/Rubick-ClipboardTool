@@ -128,6 +128,6 @@ final class PinResizeOverlay: NSView {
         }
         path.lineJoinStyle = .round; path.lineCapStyle = .round
         NSColor.white.withAlphaComponent(0.9).setStroke(); path.lineWidth = 3; path.stroke()
-        NSColor(calibratedRed: 0.14, green: 0.52, blue: 0.36, alpha: 1).setStroke(); path.lineWidth = 1.3; path.stroke()
+        RubickTheme.nsAccent(dark: true, alpha: 1).setStroke(); path.lineWidth = 1.3; path.stroke()
     }
 }

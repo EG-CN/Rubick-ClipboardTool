@@ -121,7 +121,7 @@ final class LongShotPillView: NSView {
         let center = CGPoint(x: 26, y: pill.height / 2)
         let arc = NSBezierPath()
         arc.appendArc(withCenter: center, radius: 8, startAngle: phase * 240, endAngle: phase * 240 + 270, clockwise: false)
-        NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 1).setStroke()
+        RubickTheme.nsAccent(dark: true, alpha: 1).setStroke()
         arc.lineWidth = 2.6; arc.lineCapStyle = .round; arc.stroke()
         // 文案
         let text: String
@@ -175,7 +175,7 @@ final class LongShotStripView: NSView {
         NSColor(calibratedWhite: 0.05, alpha: 0.9).setFill(); path.fill()
         NSColor(calibratedWhite: 1, alpha: 0.1).setStroke(); path.lineWidth = 1; path.stroke()
         let title = (mode == .auto ? "长截图预览 · 自动" : "长截图预览 · 手动") as NSString
-        let titleAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 1)]
+        let titleAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11.5, weight: .medium), .foregroundColor: RubickTheme.nsAccent(dark: true, alpha: 1)]
         title.draw(at: CGPoint(x: panel.midX - title.size(withAttributes: titleAttrs).width / 2, y: 12), withAttributes: titleAttrs)
         // 预览图（保持宽高比，贴宽绘制；CG 原点在左下，预览从顶端铺起）
         let box = CGRect(x: 12, y: 34, width: panel.width - 24, height: panel.height - 106)
@@ -199,10 +199,10 @@ final class LongShotStripView: NSView {
         let bar = CGRect(x: 12, y: panel.height - 58, width: panel.width - 24, height: 5)
         NSColor(calibratedWhite: 1, alpha: 0.1).setFill()
         NSBezierPath(roundedRect: bar, xRadius: 2.5, yRadius: 2.5).fill()
-        NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 1).setFill()
+        RubickTheme.nsAccent(dark: true, alpha: 1).setFill()
         NSBezierPath(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: max(4, bar.width * CGFloat(percent)), height: 5), xRadius: 2.5, yRadius: 2.5).fill()
         let info = "\(Int(percent * 100))% · \(totalPx) px" as NSString
-        let infoAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: NSColor(calibratedRed: 0.31, green: 0.87, blue: 0.64, alpha: 1)]
+        let infoAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: RubickTheme.nsAccent(dark: true, alpha: 1)]
         info.draw(at: CGPoint(x: panel.midX - info.size(withAttributes: infoAttrs).width / 2, y: panel.height - 44), withAttributes: infoAttrs)
     }
 }

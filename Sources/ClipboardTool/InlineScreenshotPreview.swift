@@ -5,7 +5,7 @@ enum InlineScreenshotPreview {
     static func makeScene() -> NSImage {
         let image = NSImage(size:CGSize(width:1100,height:720))
         image.lockFocus()
-        NSColor(calibratedRed:0.09,green:0.14,blue:0.19,alpha:1).setFill()
+        RubickTheme.nsGlassFill(dark: true).setFill()
         NSBezierPath(rect:CGRect(x:0,y:0,width:1100,height:720)).fill()
         NSColor.white.setFill();NSBezierPath(roundedRect:CGRect(x:70,y:80,width:960,height:560),xRadius:14,yRadius:14).fill()
         let header:[NSAttributedString.Key:Any] = [.font:NSFont.systemFont(ofSize:28,weight:.bold),.foregroundColor:NSColor.black]
@@ -15,7 +15,7 @@ enum InlineScreenshotPreview {
             let y=CGFloat(465-i*130)
             NSColor(calibratedWhite:0.95,alpha:1).setFill();NSBezierPath(roundedRect:CGRect(x:105,y:y-40,width:870,height:100),xRadius:8,yRadius:8).fill()
             (title as NSString).draw(at:CGPoint(x:130,y:y),withAttributes:normal)
-            NSColor.systemGreen.setFill();NSBezierPath(roundedRect:CGRect(x:810,y:y-6,width:130,height:32),xRadius:5,yRadius:5).fill()
+            RubickTheme.nsSolid(dark: true).setFill();NSBezierPath(roundedRect:CGRect(x:810,y:y-6,width:130,height:32),xRadius:5,yRadius:5).fill()
         }
         image.unlockFocus();return image
     }

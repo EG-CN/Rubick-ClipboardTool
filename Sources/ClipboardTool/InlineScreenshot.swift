@@ -457,8 +457,8 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         toolbar.layer?.cornerRadius = 16
         toolbar.layer?.masksToBounds = true
         toolbar.layer?.borderWidth = 1
-        toolbar.layer?.borderColor = NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 0.2).cgColor
-        toolbar.layer?.backgroundColor = NSColor(calibratedRed: 0.071, green: 0.075, blue: 0.094, alpha: 0.92).cgColor
+        toolbar.layer?.borderColor = RubickTheme.nsSolid(dark: true, alpha: 0.2).cgColor
+        toolbar.layer?.backgroundColor = RubickTheme.nsGlassFill(dark: true).cgColor
         toolbar.layer?.shadowColor = NSColor.black.cgColor
         toolbar.layer?.shadowOpacity = 0.5
         toolbar.layer?.shadowRadius = 12
@@ -500,8 +500,8 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         // 完成主钮（Redesign 稿 ✓ 完成；Enter 同效：成图进剪贴板与历史）
         let done = NSButton(title: "完成", target: self, action: #selector(doneAction))
         done.bezelStyle = .rounded
-        done.bezelColor = NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1)
-        done.contentTintColor = NSColor(srgbRed: 0.0, green: 0.22, blue: 0.14, alpha: 1)
+        done.bezelColor = RubickTheme.nsSolid(dark: true, alpha: 1)
+        done.contentTintColor = NSColor.black.withAlphaComponent(0.8)
         done.font = .systemFont(ofSize: 13, weight: .semibold)
         done.widthAnchor.constraint(equalToConstant: 72).isActive = true
         done.heightAnchor.constraint(equalToConstant: 32).isActive = true
@@ -533,7 +533,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             colorRow.addArrangedSubview(button)
         }
         parameterRow.addArrangedSubview(colorRow)
-        fontSizes.addItems(withTitles: ["14号", "18号", "24号", "32号"])
+        fontSizes.addItems(withTitles: RubickSpec.fontSizes.map { "\(Int($0))号" })
         fontSizes.selectItem(at: 1)
         fontSizes.target = self; fontSizes.action = #selector(changeFontSize(_:))
         fontSizes.toolTip = "文字大小"
@@ -623,7 +623,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         badge.textColor = NSColor.white.withAlphaComponent(0.85)
         badge.alignment = .center
         badge.wantsLayer = true
-        badge.layer?.backgroundColor = NSColor(calibratedRed: 0.13, green: 0.15, blue: 0.19, alpha: 1).cgColor
+        badge.layer?.backgroundColor = RubickTheme.nsGlassFill(dark: true).cgColor
         badge.layer?.cornerRadius = 4
         badge.layer?.borderWidth = 1
         badge.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
@@ -692,14 +692,14 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
 
     private func updateToolbarStyle() {
         // 祖母绿 #10B981：激活钮 = 16% 底 + 40% 环（Redesign 稿）
-        let emerald = NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1)
+        let emerald = RubickTheme.nsSolid(dark: true, alpha: 1)
         for button in toolButtons {
             let active = button.tag == tool.rawValue
             button.state = active ? .on : .off
-            button.contentTintColor = active ? NSColor(srgbRed: 0.31, green: 0.87, blue: 0.64, alpha: 1) : NSColor.white.withAlphaComponent(0.72)
+            button.contentTintColor = active ? RubickTheme.nsAccent(dark: true, alpha: 1) : NSColor.white.withAlphaComponent(0.72)
             button.layer?.backgroundColor = active ? emerald.withAlphaComponent(0.16).cgColor : NSColor.clear.cgColor
             button.layer?.borderWidth = active ? 1 : 0
-            button.layer?.borderColor = NSColor(srgbRed: 0.31, green: 0.87, blue: 0.64, alpha: 0.4).cgColor
+            button.layer?.borderColor = RubickTheme.nsAccent(dark: true, alpha: 0.4).cgColor
         }
         var contextTool = tool
         if let id = editingID ?? selectedID,
@@ -720,9 +720,9 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         if let index = [CGFloat(14), 18, 24, 32].firstIndex(of: noteFontSize) { fontSizes.selectItem(at: index) }
         for b in widthDotButtons {
             let sel = [CGFloat(2), 4, 8][b.tag] == lineWidth
-            b.layer?.backgroundColor = sel ? NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 0.16).cgColor : NSColor.clear.cgColor
+            b.layer?.backgroundColor = sel ? RubickTheme.nsSolid(dark: true, alpha: 0.16).cgColor : NSColor.clear.cgColor
             b.layer?.borderWidth = sel ? 1 : 0
-            b.layer?.borderColor = NSColor(srgbRed: 0.31, green: 0.87, blue: 0.64, alpha: 0.4).cgColor
+            b.layer?.borderColor = RubickTheme.nsAccent(dark: true, alpha: 0.4).cgColor
         }
         for button in colorButtons {
             button.layer?.borderWidth = button.tag == colorIndex ? 1.5 : 0
@@ -740,7 +740,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         UserDefaults.standard.set(sender.selectedSegment == 1, forKey: "magnifier.ringOn")
         refresh()
     }
-    @objc private func changeFontSize(_ sender: NSPopUpButton) { onWillInteract?(); noteFontSize=[CGFloat(14),18,24,32][sender.indexOfSelectedItem];updateSelectedNoteStyle() }
+    @objc private func changeFontSize(_ sender: NSPopUpButton) { onWillInteract?(); noteFontSize = RubickSpec.fontSizes[sender.indexOfSelectedItem]; updateSelectedNoteStyle() }
     private func updateSelectedNoteStyle() {
         guard let id=editingID ?? selectedID,let index=document.state.marks.firstIndex(where:{$0.id==id}),case .note(var note)=document.state.marks[index] else { refresh();return }
         let before=document.state;note.color=colorIndex;note.fontSize=noteFontSize;document.state.marks[index] = .note(note)
@@ -850,10 +850,10 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             if let preview = drawing ?? remoteDrawing { marks.append(.drawing(preview)) }
             InlineScreenshotRenderer.drawMarks(marks, image: image, selection: selection, editingID: editingID ?? remoteEditingID)
             // 选区：2pt 翡翠边 + 收窄的外辉光（用户反馈绿框偏满，收小一档）
-            NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 0.16).setStroke()
+            RubickTheme.nsSolid(dark: true, alpha: 0.16).setStroke()
             NSBezierPath(rect: selection.insetBy(dx: -2, dy: -2)).lineWidth = 3
             NSBezierPath(rect: selection.insetBy(dx: -2, dy: -2)).stroke()
-            NSColor(srgbRed: 0.204, green: 0.827, blue: 0.6, alpha: 1).setStroke()
+            RubickTheme.nsAccent(dark: true, alpha: 1).setStroke()
             let border = NSBezierPath(rect: selection); border.lineWidth = 2; border.stroke()
             if tool == .select {
                 for p in handlePoints(selection) {
@@ -865,7 +865,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             let sizeText = "\(Int(selection.width)) × \(Int(selection.height))" as NSString
             sizeText.draw(at: CGPoint(x: selection.minX + 4, y: min(bounds.maxY - 24, selection.maxY + 5)), withAttributes: [.font:NSFont.monospacedDigitSystemFont(ofSize:11,weight:.medium), .foregroundColor:NSColor.white, .backgroundColor:NSColor.black.withAlphaComponent(0.7)])
             if let selectedID, let mark = document.state.marks.first(where: { $0.id == selectedID }) {
-                NSColor.systemGreen.setStroke(); NSBezierPath(rect: markBounds(mark).insetBy(dx: -3, dy: -3)).stroke()
+                RubickTheme.nsAccent(dark: true).setStroke(); NSBezierPath(rect: markBounds(mark).insetBy(dx: -3, dy: -3)).stroke()
                 if case .magnifier(let lens) = mark {
                     // 选中放大镜下方显示当前倍率角标
                     let chip = "\(String(format: "%.1f", lens.zoom))×" as NSString
@@ -877,7 +877,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             }
         } else {
             NSColor.black.withAlphaComponent(0.48).setFill(); shade.fill()
-            if let hoverRect { NSColor.systemGreen.setStroke(); let b = NSBezierPath(rect:hoverRect); b.lineWidth=2; b.stroke() }
+            if let hoverRect { RubickTheme.nsAccent(dark: true).setStroke(); let b = NSBezierPath(rect:hoverRect); b.lineWidth=2; b.stroke() }
         }
         let text = message as NSString
         let attrs: [NSAttributedString.Key:Any] = [.font:NSFont.systemFont(ofSize:12), .foregroundColor:NSColor.white, .backgroundColor:NSColor.black.withAlphaComponent(0.7)]
@@ -1038,7 +1038,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         scroll.hasVerticalScroller=true;scroll.autohidesScrollers=true;scroll.drawsBackground=false;scroll.backgroundColor = .clear
         scroll.borderType = .noBorder
         scroll.contentView.drawsBackground=false;scroll.contentView.backgroundColor = .clear
-        scroll.wantsLayer=true;scroll.layer?.borderWidth=1;scroll.layer?.borderColor=NSColor.systemGreen.withAlphaComponent(0.65).cgColor
+        scroll.wantsLayer=true;scroll.layer?.borderWidth=1;scroll.layer?.borderColor=RubickTheme.nsAccent(dark: true, alpha: 0.65).cgColor
         let view=InlineTextView(frame:CGRect(origin:.zero,size:editFrame.size))
         view.string=note.text;view.font=NSFont.systemFont(ofSize:note.fontSize,weight:.medium)
         view.drawsBackground=false;view.backgroundColor = .clear;view.insertionPointColor=AnnotationController.palette[note.color];view.isRichText=false
@@ -1143,14 +1143,17 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         if keys.matches(.redo,event:event) {redoAction();return}
         let command=event.modifierFlags.contains(.command)
         if command,event.charactersIgnoringModifiers == "z" {event.modifierFlags.contains(.shift) ? redoAction() : undoAction();return}
-        if command,event.charactersIgnoringModifiers == "c" {doneAction();return}
         if event.keyCode == 53 || keys.matches(.cancel,event:event) {
             if selectedID != nil {selectedID=nil;refresh()}
             else if tool != .select {tool = .select;refresh()}
             else{onCancel?()};return
         }
         if event.keyCode == 51,let selectedID {document.remove(id:selectedID);self.selectedID=nil;refresh();return}
-        if (event.keyCode == 36 || event.keyCode == 76 || keys.matches(.confirm,event:event)),tool == .select {onOutput?(.copy);return}
+        // 交互规范铁律 2：Enter 永远完成（任何工具下生效，文本编辑中除外）
+        if editingID == nil,
+           event.keyCode == 36 || event.keyCode == 76 || keys.matches(.confirm, event: event) {
+            onOutput?(.copy); return
+        }
         super.keyDown(with:event)
     }
 }

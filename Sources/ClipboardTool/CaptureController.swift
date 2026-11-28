@@ -711,8 +711,8 @@ struct CaptureOverlayView: View {
             if dragStart == nil && pendingSelection == nil,
                let hover = session.hoverWindowViewFrame {
                 Rectangle()
-                    .strokeBorder(RubickTheme.emeraldBright, lineWidth: 2)
-                    .background(RubickTheme.emerald.opacity(0.12))
+                    .strokeBorder(Color(nsColor: RubickTheme.nsAccentBright(dark: true)), lineWidth: 2)
+                    .background(Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.12))
                     .frame(width: hover.width, height: hover.height)
                     .position(x: hover.midX, y: hover.midY)
                     .allowsHitTesting(false)
@@ -720,7 +720,7 @@ struct CaptureOverlayView: View {
 
             if let sel = selectionRect {
                 Rectangle()
-                    .strokeBorder(RubickTheme.emeraldBright, lineWidth: 1.5)
+                    .strokeBorder(Color(nsColor: RubickTheme.nsAccentBright(dark: true)), lineWidth: 1.5)
                     .frame(width: sel.width, height: sel.height)
                     .position(x: sel.midX, y: sel.midY)
                     .allowsHitTesting(false)
@@ -858,11 +858,11 @@ struct CaptureOverlayView: View {
             Image(systemName: icon).font(.system(size: 9, weight: .bold))
             Text(label).font(.system(size: 10.5, weight: .semibold))
         }
-        .foregroundStyle(tint == .green ? Color.green : Color.white.opacity(0.9))
+        .foregroundStyle(tint == .green ? Color(nsColor: RubickTheme.nsAccent(dark: true)) : Color.white.opacity(0.9))
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(Capsule().fill(Color.white.opacity(0.12)))
-        .overlay(Capsule().strokeBorder(tint == .green ? Color.green.opacity(0.7) : Color.white.opacity(0.35), lineWidth: 1))
+        .overlay(Capsule().strokeBorder(tint == .green ? Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.7) : Color.white.opacity(0.35), lineWidth: 1))
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).onEnded { v in
             if hypot(v.translation.width, v.translation.height) < 6 { action() }
@@ -876,7 +876,7 @@ struct CaptureOverlayView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(Capsule().fill(.black.opacity(0.65)))
-            .overlay(Capsule().strokeBorder(RubickTheme.emerald.opacity(0.35), lineWidth: 0.8))
+            .overlay(Capsule().strokeBorder(Color(nsColor: RubickTheme.nsAccent(dark: true)).opacity(0.35), lineWidth: 0.8))
     }
 }
 
@@ -981,7 +981,7 @@ struct PermissionGuideView: View {
                 Button("去开启权限", action: onGrant)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
-                    .tint(RubickTheme.emerald)
+                    .tint(Color(nsColor: RubickTheme.nsAccent(dark: true)))
                 Button("使用系统框选继续（无吸附）", action: onFallback)
                     .buttonStyle(.plain)
                     .font(.system(size: 11))

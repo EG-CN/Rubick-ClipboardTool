@@ -261,7 +261,7 @@ final class RecordControlView: NSView {
         if mode == .armed {
             let start = NSButton(title: "●  开始录制", target: self, action: #selector(startClicked))
             start.bezelStyle = .rounded
-            start.bezelColor = NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 1)
+            start.bezelColor = RubickTheme.nsDanger(dark: true, alpha: 1)
             start.contentTintColor = .white
             start.font = .systemFont(ofSize: 13.5, weight: .semibold)
             start.translatesAutoresizingMaskIntoConstraints = false
@@ -292,8 +292,8 @@ final class RecordControlView: NSView {
         let dot = NSView(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 6
-        dot.layer?.backgroundColor = NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 1).cgColor
-        dot.layer?.shadowColor = NSColor.red.cgColor
+        dot.layer?.backgroundColor = RubickTheme.nsDanger(dark: true, alpha: 1).cgColor
+        dot.layer?.shadowColor = RubickTheme.nsDanger(dark: true).cgColor
         dot.layer?.shadowOpacity = 0.8; dot.layer?.shadowRadius = 5
 
         timerLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
@@ -312,7 +312,7 @@ final class RecordControlView: NSView {
             b.isBordered = false
             b.wantsLayer = true
             b.layer?.cornerRadius = 9
-            b.layer?.backgroundColor = red ? NSColor(srgbRed: 0.94, green: 0.27, blue: 0.27, alpha: 1).cgColor
+            b.layer?.backgroundColor = red ? RubickTheme.nsDanger(dark: true, alpha: 1).cgColor
                                            : NSColor.white.withAlphaComponent(0.08).cgColor
             b.contentTintColor = red ? .white : NSColor.white.withAlphaComponent(0.85)
             if disabled { b.alphaValue = 0.4 }
@@ -432,7 +432,7 @@ struct RecordingExportView: View {
                 .buttonStyle(.bordered)
             Button(exporting ? "导出中…" : (gifSelected ? "导出 GIF" : "导出 MP4")) { Task { await export() } }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(nsColor: NSColor(srgbRed: 0.063, green: 0.725, blue: 0.506, alpha: 1)))
+                .tint(Color(nsColor: RubickTheme.nsSolid(dark: true, alpha: 1)))
                 .disabled(exporting)
                 .keyboardShortcut(.defaultAction)
         }
