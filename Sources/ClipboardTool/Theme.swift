@@ -170,23 +170,8 @@ enum RubickPhysical {
     // ── NSColor 真值 ──
     static let nsPolaroidPaper = NSColor(calibratedRed: 0.984, green: 0.976, blue: 0.961, alpha: 1)
     static let nsPolaroidPaperStroke = NSColor.black.withAlphaComponent(0.18)
-    static let nsPolaroidEdge = NSColor(calibratedRed: 0.918, green: 0.898, blue: 0.867, alpha: 1)
     static let nsCaptionText = NSColor(calibratedRed: 0.1, green: 0.1, blue: 0.1, alpha: 1)
     static let nsCaptionMeta = NSColor(calibratedRed: 0.4, green: 0.4, blue: 0.4, alpha: 1)
-    /// 黄铜夹三段基色（Clothesline 的 dim 罩减算式在调用侧：r/g +0.04 提亮、b 不提）
-    static let nsClipBrassBody = NSColor(calibratedRed: 0.93, green: 0.80, blue: 0.42, alpha: 1)
-    static let nsClipBrassMid = NSColor(calibratedRed: 0.72, green: 0.55, blue: 0.17, alpha: 1)
-    static let nsClipBrassBase = NSColor(calibratedRed: 0.40, green: 0.29, blue: 0.08, alpha: 1)
-    /// 麻绳三股 + 捻痕
-    static let nsHempRope = NSColor(calibratedRed: 0.56, green: 0.48, blue: 0.34, alpha: 1)
-    static let nsHempRopeDark = NSColor(calibratedRed: 0.38, green: 0.30, blue: 0.18, alpha: 1)
-    static let nsHempRopeLight = NSColor(calibratedRed: 0.79, green: 0.71, blue: 0.55, alpha: 1)
-    static let nsHempTick = NSColor(calibratedRed: 0.30, green: 0.23, blue: 0.13, alpha: 1)
-    /// 木钉系（钉顶渐变 / 钉底 / 预览钉体 / 预览圈边）
-    static let nsPegWoodTop = NSColor(calibratedRed: 0.88, green: 0.74, blue: 0.34, alpha: 1)
-    static let nsPegWoodBase = NSColor(calibratedRed: 0.42, green: 0.31, blue: 0.08, alpha: 1)
-    static let nsPegWood = NSColor(calibratedRed: 0.55, green: 0.33, blue: 0.12, alpha: 1)
-    static let nsPegWoodRim = NSColor(calibratedRed: 0.85, green: 0.64, blue: 0.25, alpha: 1)
 
     // ── SwiftUI 派生（值随 NSColor 真值）──
     static var polaroidPaper: Color { Color(nsColor: nsPolaroidPaper) }
@@ -203,14 +188,9 @@ enum RubickPhysical {
                        startPoint: .top, endPoint: .bottom)
     }
     static var clipBrass: LinearGradient {
-        LinearGradient(colors: [Color(nsColor: nsPegWoodTop), Color(nsColor: nsClipBrassMid)],
+        LinearGradient(colors: [Color(red: 0.96, green: 0.78, blue: 0.36), Color(red: 0.85, green: 0.6, blue: 0.16)],
                        startPoint: .top, endPoint: .bottom)
     }
-    static var hempRope: Color { Color(nsColor: nsHempRope) }
-    static var hempRopeDark: Color { Color(nsColor: nsHempRopeDark) }
-    static var hempRopeLight: Color { Color(nsColor: nsHempRopeLight) }
-    static var pegWood: Color { Color(nsColor: nsPegWood) }
-    static var pegWoodRim: Color { Color(nsColor: nsPegWoodRim) }
 }
 
 // MARK: - 签名缘光（WP11.1：一条光线贯穿——顶部缘光 hairline + 底部环境辉光）

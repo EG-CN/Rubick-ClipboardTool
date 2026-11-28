@@ -773,50 +773,6 @@ final class ClotheslineView: NSView, NSDraggingSource {
         let paragraph = NSMutableParagraphStyle(); paragraph.lineBreakMode = wrap ? .byWordWrapping : .byTruncatingTail
         (text as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: bold ? .medium : .regular), .foregroundColor: color, .paragraphStyle: paragraph])
     }
-    private enum ClipVariant { case chrome, brass }
-    /// 金属弹簧夹：铬丝环 + 渐变夹身，铬/黄铜两变体按卡片身份确定性分配。
-    private func drawMetalClip(in rect: CGRect, variant: ClipVariant, dim: CGFloat = 0) {
-        NSGraphicsContext.saveGraphicsState()
-        let transform = NSAffineTransform()
-        transform.translateX(by: rect.minX, yBy: rect.minY)
-        transform.scaleX(by: rect.width / 32, yBy: rect.height / 40)
-        transform.concat()
-        let metal: [NSColor]
-        if variant == .chrome {
-            metal = [NSColor(calibratedWhite: 0.96 * (1 - dim) + 0.04, alpha: 1),
-                     NSColor(calibratedWhite: 0.74 * (1 - dim), alpha: 1),
-                     NSColor(calibratedWhite: 0.44 * (1 - dim), alpha: 1)]
-        } else {
-            // 黄铜基色取 RubickPhysical 真值；dim 罩减沿用原算式（r/g +0.04 提亮、b 不提）
-            func tone(_ base: NSColor, lift: CGFloat = 0) -> NSColor {
-                let v = base.usingColorSpace(.deviceRGB)!
-                return NSColor(calibratedRed: v.redComponent * (1 - dim) + lift,
-                               green: v.greenComponent * (1 - dim) + lift,
-                               blue: v.blueComponent * (1 - dim), alpha: 1)
-            }
-            metal = [tone(RubickPhysical.nsClipBrassBody, lift: 0.04),
-                     tone(RubickPhysical.nsClipBrassMid),
-                     tone(RubickPhysical.nsClipBrassBase)]
-        }
-        let loop = NSBezierPath(roundedRect: CGRect(x: 5, y: 24, width: 22, height: 14), xRadius: 10, yRadius: 7)
-        NSColor(calibratedWhite: 0.2 * (1 - dim) + 0.08, alpha: 1).setStroke()
-        loop.lineWidth = 2.2; loop.stroke()
-        NSGradient(colors: metal.reversed())?.draw(in: loop, angle: -90)
-        loop.stroke()
-        let body = NSBezierPath(roundedRect: CGRect(x: 2, y: 9, width: 28, height: 16), xRadius: 3, yRadius: 3)
-        NSGradient(colors: metal)?.draw(in: body, angle: 90)
-        NSColor.black.withAlphaComponent(0.45).setStroke(); body.lineWidth = 0.7; body.stroke()
-        // 金属高光斜划
-        NSColor.white.withAlphaComponent(0.35 * (1 - dim)).setFill()
-        NSBezierPath(roundedRect: CGRect(x: 5, y: 21.5, width: 15, height: 2.0), xRadius: 1, yRadius: 1).fill()
-        NSColor.black.withAlphaComponent(0.35 * (1 - dim)).setStroke()
-        let seam = NSBezierPath(); seam.move(to: CGPoint(x: 8, y: 17)); seam.line(to: CGPoint(x: 24, y: 17)); seam.lineWidth = 1
-        seam.stroke()
-        NSColor.black.withAlphaComponent(0.3 * (1 - dim)).setFill()
-        NSBezierPath(roundedRect: CGRect(x: 6, y: 5, width: 20, height: 4), xRadius: 2, yRadius: 2).fill()
-        NSGraphicsContext.restoreGraphicsState()
-    }
-    private func clipVariant(for id: String) -> ClipVariant { abs(id.hashValue) % 2 == 0 ? .chrome : .brass }
     private static let captionTimeFormatter: DateFormatter = {
         let formatter = DateFormatter(); formatter.dateFormat = "HH:mm"; return formatter
     }()
@@ -825,60 +781,59 @@ final class ClotheslineView: NSView, NSDraggingSource {
         return captionTimeFormatter.string(from: date)
     }
 
-    /// 麻绳质感：沿绳弧采样，三股纤维带捻转波动（相位互差 2π/3），叠斜向捻痕与落影。
-    private func drawHempRope(fromX: CGFloat, toX: CGFloat) {
+    /// 丝线（WP11.2 方案 A）：1.5pt 主色渐变 hairline，两端 22% 渐隐 + glow；两端 7pt 光点。
+    private func drawSilkRope(fromX: CGFloat, toX: CGFloat) {
         let p0 = CGPoint(x: fromX, y: 44)
         let p1 = CGPoint(x: fromX + (toX - fromX) * 0.35, y: 60)
         let p2 = CGPoint(x: fromX + (toX - fromX) * 0.65, y: 60)
         let p3 = CGPoint(x: toX, y: 44)
-        let count = max(24, Int((toX - fromX) / 4))
-        var pts: [CGPoint] = [], tans: [CGPoint] = []
-        for i in 0...count {
-            let t = CGFloat(i) / CGFloat(count), mt = 1 - t
-            let x = mt * mt * mt * p0.x + 3 * mt * mt * t * p1.x + 3 * mt * t * t * p2.x + t * t * t * p3.x
-            let y = mt * mt * mt * p0.y + 3 * mt * mt * t * p1.y + 3 * mt * t * t * p2.y + t * t * t * p3.y
-            let dx = 3 * mt * mt * (p1.x - p0.x) + 6 * mt * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x)
-            let dy = 3 * mt * mt * (p1.y - p0.y) + 6 * mt * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y)
-            pts.append(CGPoint(x: x, y: y)); tans.append(CGPoint(x: dx, y: dy))
+        let path = NSBezierPath()
+        path.move(to: p0)
+        path.curve(to: p3, controlPoint1: p1, controlPoint2: p2)
+        // 底光 glow
+        NSGraphicsContext.saveGraphicsState()
+        let glow = NSBezierPath()
+        glow.move(to: p0)
+        glow.curve(to: p3, controlPoint1: p1, controlPoint2: p2)
+        glow.lineWidth = 5
+        RubickTheme.nsAccent(dark: true, alpha: 0.18).setStroke()
+        glow.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+        // 主线：1.5pt 渐变 hairline（两端 22% 渐隐），经描边路径裁剪填充水平渐变
+        NSGraphicsContext.saveGraphicsState()
+        let cg = NSGraphicsContext.current!.cgContext
+        cg.saveGState()
+        cg.addPath(path.cgPath)
+        // 空心区域 = 描边轮廓：外扩 0.75 的路径与内缩 0.75 的路径 even-odd 组合
+        let strokeOuter = path.copy() as! NSBezierPath
+        strokeOuter.lineWidth = 3.0
+        let strokeInner = path.copy() as! NSBezierPath
+        strokeInner.lineWidth = 1.5
+        strokeOuter.setLineDash([1, 0], count: 0, phase: 0)
+        _ = strokeInner
+        cg.addPath(strokeOuter.cgPath)
+        cg.addPath(strokeInner.cgPath)
+        cg.clip(using: .evenOdd)
+        let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                              colors: [RubickTheme.nsAccent(dark: true, alpha: 0.22).cgColor,
+                                       RubickTheme.nsAccent(dark: true, alpha: 0.95).cgColor,
+                                       RubickTheme.nsAccent(dark: true, alpha: 0.22).cgColor] as CFArray,
+                              locations: [0, 0.5, 1])!
+        cg.drawLinearGradient(grad, start: CGPoint(x: fromX, y: 0), end: CGPoint(x: toX, y: 0), options: [])
+        cg.restoreGState()
+        NSGraphicsContext.restoreGraphicsState()
+        // 两端 7pt 光点 + glow
+        for x in [fromX, toX] {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = RubickTheme.nsAccent(dark: true, alpha: 0.8)
+            shadow.shadowBlurRadius = 6
+            shadow.shadowOffset = .zero
+            shadow.set()
+            RubickTheme.nsAccent(dark: true, alpha: 1).setFill()
+            NSBezierPath(ovalIn: CGRect(x: x - 3.5, y: 40.5, width: 7, height: 7)).fill()
+            NSGraphicsContext.restoreGraphicsState()
         }
-        func normal(_ i: Int) -> CGPoint {
-            let d = tans[i], len = max(hypot(d.x, d.y), 0.001)
-            return CGPoint(x: -d.y / len, y: d.x / len)
-        }
-        let shadow = NSBezierPath()
-        for (i, p) in pts.enumerated() { i == 0 ? shadow.move(to: p) : shadow.line(to: p) }
-        shadow.lineWidth = 5.2
-        NSColor.black.withAlphaComponent(0.14).setStroke(); shadow.stroke()
-        let hempDark = RubickPhysical.nsHempRopeDark
-        let hemp = RubickPhysical.nsHempRope
-        let hempLight = RubickPhysical.nsHempRopeLight
-        for (k, strand) in [(offset: CGFloat(-1.15), color: hempDark),
-                            (offset: CGFloat(0), color: hemp),
-                            (offset: CGFloat(1.15), color: hempLight)].enumerated() {
-            let path = NSBezierPath()
-            let phase = Double(k) * 2.0 * Double.pi / 3.0
-            for (i, p) in pts.enumerated() {
-                let n = normal(i)
-                let twist = sin(Double(i) * 1.5 + phase) * 0.85
-                let q = CGPoint(x: p.x + n.x * (strand.offset + CGFloat(twist)),
-                                y: p.y + n.y * (strand.offset + CGFloat(twist)))
-                i == 0 ? path.move(to: q) : path.line(to: q)
-            }
-            path.lineWidth = 1.7; strand.color.setStroke(); path.stroke()
-        }
-        // 斜向捻痕：短刻线沿法向横跨绳身，倾角交替，读出「拧过的绳」
-        let tick = NSBezierPath()
-        var i = 4
-        while i < pts.count - 4 {
-            let n = normal(i), d = tans[i], len = max(hypot(d.x, d.y), 0.001)
-            let t = CGPoint(x: d.x / len, y: d.y / len)
-            let lean: CGFloat = (i / 6) % 2 == 0 ? 1 : -1
-            tick.move(to: CGPoint(x: pts[i].x - n.x * 2.0 + t.x * 1.3 * lean, y: pts[i].y - n.y * 2.0 + t.y * 1.3 * lean))
-            tick.line(to: CGPoint(x: pts[i].x + n.x * 2.0 - t.x * 1.3 * lean, y: pts[i].y + n.y * 2.0 - t.y * 1.3 * lean))
-            i += 6
-        }
-        tick.lineWidth = 0.8
-        RubickPhysical.nsHempTick.withAlphaComponent(0.5).setStroke(); tick.stroke()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -889,14 +844,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
         // 绳铺满面板全宽（左右各留 10pt），卡片沿绳滚动。
         let ropeStart: CGFloat = 10
         let ropeEnd = bounds.width - 10
-        drawHempRope(fromX: ropeStart, toX: ropeEnd)
-        for x in [ropeStart, ropeEnd] {
-            let peg = NSBezierPath(ovalIn: CGRect(x: x - 5, y: 39, width: 10, height: 10))
-            NSGradient(colors: [RubickPhysical.nsPegWoodTop,
-                                RubickPhysical.nsPegWoodBase])?.draw(in: peg, angle: -70)
-            NSColor.black.withAlphaComponent(0.55).setFill()
-            NSBezierPath(ovalIn: CGRect(x: x - 1.6, y: 42.4, width: 3.2, height: 3.2)).fill()
-        }
+        drawSilkRope(fromX: ropeStart, toX: ropeEnd)
         for (i, item) in items.enumerated() {
             let rect = cardRect(i)
             if rect.maxX < -60 || rect.minX > bounds.width + 60 { continue }
@@ -908,22 +856,20 @@ final class ClotheslineView: NSView, NSDraggingSource {
             transform.rotate(byDegrees: angle)
             transform.translateX(by: -anchor.x, yBy: -anchor.y)
             transform.concat()
-            let shadow = NSShadow(); shadow.shadowBlurRadius = 10; shadow.shadowOffset = NSSize(width: 0, height: -4); shadow.shadowColor = NSColor.black.withAlphaComponent(0.28); shadow.set()
-            // 相纸：纵向受光渐变替代平涂，外缘细描边 + 内嵌细线模拟纸厚
-            let paper = NSBezierPath(roundedRect: rect, xRadius: 2.5, yRadius: 2.5)
-            NSGradient(colors: [NSColor(calibratedWhite: 0.988, alpha: 1),
-                                RubickPhysical.nsPolaroidPaper])?.draw(in: paper, angle: 90)
+            // 玻璃卡（WP11.2）：nsGlassFill 底 + white 12% 边 + r10；悬停翠边 + 辉光
+            let hovered = hoveredID == item.id
+            let shadow = NSShadow()
+            shadow.shadowBlurRadius = hovered ? 14 : 10
+            shadow.shadowOffset = NSSize(width: 0, height: -4)
+            shadow.shadowColor = hovered ? RubickTheme.nsAccent(dark: true, alpha: 0.5) : NSColor.black.withAlphaComponent(0.28)
+            shadow.set()
+            let card = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+            RubickTheme.nsGlassFill(dark: true).setFill(); card.fill()
             NSGraphicsContext.restoreGraphicsState()
             NSGraphicsContext.saveGraphicsState()
             transform.concat()
-            RubickPhysical.nsPolaroidEdge.setStroke(); paper.lineWidth = 0.6; paper.stroke()
-            let innerEdge = NSBezierPath(roundedRect: rect.insetBy(dx: 1.4, dy: 1.4), xRadius: 1.8, yRadius: 1.8)
-            NSColor.black.withAlphaComponent(0.05).setStroke(); innerEdge.lineWidth = 1; innerEdge.stroke()
-            let content = CGRect(x: rect.minX + 10, y: rect.minY + 10, width: rect.width - 20, height: rect.height - 54)
-            NSGradient(colors: [NSColor(calibratedWhite: 0.948, alpha: 1), NSColor(calibratedWhite: 0.926, alpha: 1)])?.draw(in: content, angle: 90)
-            // 内容区上缘压一条内阴影线：照片嵌进相纸的凹槽感
-            NSColor.black.withAlphaComponent(0.06).setFill()
-            CGRect(x: content.minX, y: content.minY, width: content.width, height: 1).fill()
+            NSColor.white.withAlphaComponent(0.12).setStroke(); card.lineWidth = 1; card.stroke()
+            let content = CGRect(x: rect.minX + 10, y: rect.minY + 36, width: rect.width - 20, height: rect.height - 46)
             if item.kind == .image, let image = store.thumbnail(for: item, maxPixel: 320) {
                 let scale = min(content.width / max(image.size.width, 1), content.height / max(image.size.height, 1))
                 let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -933,21 +879,18 @@ final class ClotheslineView: NSView, NSDraggingSource {
                 let exists = item.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false
                 let icon = item.filePath.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSImage(size: CGSize(width: 64, height: 64))
                 icon.draw(in: CGRect(x: content.midX - 26, y: content.minY + 8, width: 52, height: 52), from: .zero, operation: .sourceOver, fraction: exists ? 1 : 0.35, respectFlipped: true, hints: nil)
-                label(filename, in: CGRect(x: content.minX + 5, y: content.minY + 67, width: content.width - 10, height: 46), size: 12, color: NSColor(calibratedWhite: 0.18, alpha: 1), wrap: true)
+                label(filename, in: CGRect(x: content.minX + 5, y: content.minY + 67, width: content.width - 10, height: 46), size: 12, color: NSColor.white.withAlphaComponent(0.85), wrap: true)
                 let kind = URL(fileURLWithPath: item.filePath ?? "").pathExtension.uppercased()
                 label(exists ? (kind.isEmpty ? "文件" : kind) : "源文件已移动或删除", in: CGRect(x: content.minX + 5, y: content.maxY - 20, width: content.width - 10, height: 18), size: 10, color: exists ? green : .systemRed)
             } else if item.kind == .text {
                 label("Aa  文字", in: CGRect(x: content.minX, y: content.minY, width: content.width, height: 18), color: green, bold: true)
-                label(String((item.text ?? "").prefix(600)), in: CGRect(x: content.minX, y: content.minY + 23, width: content.width, height: max(20, content.height - 27)), size: 13, color: NSColor(calibratedWhite: 0.18, alpha: 1), wrap: true)
+                label(String((item.text ?? "").prefix(600)), in: CGRect(x: content.minX, y: content.minY + 23, width: content.width, height: max(20, content.height - 27)), size: 13, color: NSColor.white.withAlphaComponent(0.85), wrap: true)
             }
-            // 拍立得图注：标题 + 元信息 + 状态点，占卡片底部 34pt。
-            let captionTop = rect.maxY - 34
-            NSColor.black.withAlphaComponent(0.07).setStroke()
-            let capSep = NSBezierPath(); capSep.move(to: CGPoint(x: rect.minX + 8, y: captionTop - 1))
-            capSep.line(to: CGPoint(x: rect.maxX - 8, y: captionTop - 1)); capSep.lineWidth = 0.8; capSep.stroke()
+            // 图注行（WP11.2）：9pt semibold 截断标题 + mono 8pt 时间，占卡片底部 30pt。
+            let captionTop = rect.maxY - 30
             var captionTitle: String
             var captionMeta: String
-            var metaColor = NSColor(calibratedWhite: 0.49, alpha: 1)
+            var metaColor = NSColor.white.withAlphaComponent(0.55)
             switch item.kind {
             case .image:
                 captionTitle = "图片"
@@ -961,8 +904,8 @@ final class ClotheslineView: NSView, NSDraggingSource {
                 captionTitle = "文字"
                 captionMeta = Self.captionTime(item.timestamp)
             }
-            label(captionTitle, in: CGRect(x: rect.minX + 8, y: captionTop + 1, width: rect.width - 44, height: 15), size: 11.5, color: NSColor(calibratedWhite: 0.16, alpha: 1), bold: true)
-            label(captionMeta, in: CGRect(x: rect.minX + 8, y: captionTop + 16, width: rect.width - 44, height: 13), size: 9.5, color: metaColor)
+            label(captionTitle, in: CGRect(x: rect.minX + 10, y: captionTop + 4, width: rect.width - 78, height: 15), size: 9, color: NSColor.white.withAlphaComponent(0.92), bold: true)
+            (captionMeta as NSString).draw(at: CGPoint(x: rect.maxX - 68, y: captionTop + 7), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular), .foregroundColor: metaColor])
             green.setFill(); NSBezierPath(ovalIn: CGRect(x: rect.maxX - 17, y: captionTop + 8, width: 7, height: 7)).fill()
             if item.kind == .image {
                 let button = pinRect(i)
@@ -991,7 +934,6 @@ final class ClotheslineView: NSView, NSDraggingSource {
                 let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 6, yRadius: 6)
                 outline.lineWidth = 2; outline.stroke()
             }
-            drawMetalClip(in: clipRect(i), variant: clipVariant(for: item.id), dim: shade[item.id] ?? 0)
             if hoverClipID == item.id {
                 let badge = CGRect(x: clipRect(i).maxX + 5, y: clipRect(i).minY + 3, width: 45, height: 24)
                 NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()

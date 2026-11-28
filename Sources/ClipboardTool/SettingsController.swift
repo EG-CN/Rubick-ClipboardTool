@@ -864,27 +864,24 @@ struct SettingsView: View {
                 }
                 GeometryReader { geo in
                     ZStack {
-                        // 悬链绳：暗主线 + 亮虚线（照稿 #8d6e46 / #d4a373）
+                        // WP11.2 丝线：1.5pt 主色 hairline + glow + 两端 7pt 光点
                         let w = geo.size.width, h = geo.size.height
                         Path { p in
                             p.move(to: CGPoint(x: w * 0.056, y: h * 0.34))
                             p.addQuadCurve(to: CGPoint(x: w * 0.944, y: h * 0.34),
                                            control: CGPoint(x: w * 0.5, y: h * 0.64))
                         }
-                        .stroke(RubickPhysical.hempRope, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .stroke(RubickTheme.primary(scheme).opacity(0.85), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                         Path { p in
                             p.move(to: CGPoint(x: w * 0.056, y: h * 0.34))
                             p.addQuadCurve(to: CGPoint(x: w * 0.944, y: h * 0.34),
                                            control: CGPoint(x: w * 0.5, y: h * 0.64))
                         }
-                        .stroke(RubickPhysical.hempRopeLight.opacity(0.6),
-                                style: StrokeStyle(lineWidth: 1.1, dash: [3, 3]))
-                        // 两端木锚钉
+                        .stroke(RubickTheme.primary(scheme).opacity(0.2), style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         ForEach([w * 0.056, w * 0.944], id: \.self) { px in
-                            Circle().fill(RubickPhysical.pegWood.opacity(0.85))
-                                .frame(width: 9, height: 9)
-                                .overlay(Circle().strokeBorder(RubickPhysical.pegWoodRim.opacity(0.6), lineWidth: 1))
-                                .shadow(color: .black.opacity(0.7), radius: 2, y: 1.5)
+                            Circle().fill(RubickTheme.primary(scheme))
+                                .frame(width: 7, height: 7)
+                                .shadow(color: RubickTheme.primary(scheme), radius: 5)
                                 .position(x: px, y: h * 0.34)
                         }
                         HStack(spacing: 24) {
