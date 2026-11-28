@@ -8,7 +8,7 @@ final class PinController {
 
     private(set) var pins: [NSPanel] = []
     /// 贴图窗 → 模型（⌥半透明 / ⌘C 复制按光标所在贴图生效）
-    private var modelsByPanel: [NSPanel: PinModel] = [:]
+    var modelsByPanel: [NSPanel: PinModel] = [:]   // internal：@testable 断言重钉状态
     private var interactionMonitors: [Any] = []
 
     private init() {}
@@ -21,9 +21,19 @@ final class PinController {
             self?.updateTranslucency()
         })
         interactionMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let m = NSEvent.mouseLocation
+            // ⎋ 关贴图（WP8）：光标下优先，无悬停关最上层；多贴图逐个 ⎋。
+            // 贴图是非激活面板从不持有键盘焦点，⎋ 只能走全局监听（与 ⌘C 同路）。
+            if event.keyCode == 53 {
+                if let self, !self.pins.isEmpty {
+                    let hovered = self.pins.last(where: { $0.isVisible && $0.frame.contains(m) })
+                    let target = hovered ?? self.pins.last(where: { $0.isVisible })
+                    if let target { self.close(target) }
+                }
+                return
+            }
             guard event.modifierFlags.contains(.command),
                   event.charactersIgnoringModifiers == "c" else { return }
-            let m = NSEvent.mouseLocation
             guard let entry = self?.modelsByPanel.first(where: { $0.key.frame.contains(m) }) else { return }
             if let img = entry.value.currentImage {
                 copyImageToClipboardSuppressingMonitor(img)
@@ -110,7 +120,8 @@ final class PinController {
             model.zoom = min(max(model.zoom * (1 + delta), 0.1), 6.0)
         }
         host.onDoubleClick = { [weak panel] in
-            if let panel { PinController.shared.close(panel) }
+            guard let panel else { return }
+            PinController.shared.closeWithUndo(panel)
         }
         host.shouldDrag = { [weak model] point, size in
             guard let model else { return true }
@@ -121,6 +132,10 @@ final class PinController {
         model.currentImage = image
         modelsByPanel[panel] = model
         ensureInteractionMonitors()
+
+        // WP8.1：关闭宿主固有尺寸对窗口的驱动（重钉撤销的 frame 归位才能站得住；
+        // 窗口尺寸唯一来源 = onResize 适配 / 边缘缩放 / 撤销快照）
+        host.sizingOptions = []
 
         let surface = NSView(frame: host.frame)
         host.autoresizingMask = [.width, .height]
@@ -137,6 +152,32 @@ final class PinController {
         panel.orderFrontRegardless()
         pins.append(panel)
         return panel
+    }
+
+    /// 双击关闭贴图：快照 frame+zoom 后关闭，5 秒内「撤销」重钉同图同位同缩放
+    /// 双击关闭贴图（WP8.1）：面板对象原封保存在撤销闭包中（逻辑关闭 = orderOut + 摘除登记），
+    /// 撤销 = 原对象归位——内容/缩放/位置天然分毫不差，不经任何窗口写入通道。
+    /// 返回撤销闭包供测试逐像素断言。
+    @discardableResult
+    func closeWithUndo(_ panel: NSPanel) -> (() -> Void)? {
+        guard let model = modelsByPanel[panel] else {
+            close(panel)
+            return nil
+        }
+        let frame = panel.frame
+        close(panel)
+        let undo = { [weak self] in
+            guard let self else { return }
+            panel.setFrame(frame, display: false)   // 关闭期间屏面可能变化：归位快照
+            // orderFront 后宿主还会做一次布局适配：下一轮循环再校准一次
+            DispatchQueue.main.async { panel.setFrame(frame, display: false) }
+            self.pins.append(panel)
+            self.modelsByPanel[panel] = model
+            self.ensureInteractionMonitors()
+            panel.orderFrontRegardless()
+        }
+        Toast.shared.show("已关闭贴图", duration: 5, action: ToastAction(title: "撤销", handler: undo))
+        return undo
     }
 
     func close(_ panel: NSPanel) {
@@ -216,17 +257,18 @@ final class ZoomHostingView<Content: View>: NSHostingView<Content> {
         onMagnify?(event.magnification)
     }
     override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        // WP8：悬停按钮 / OCR 划选区先消费（含双击）——按钮上双击不得误关贴图
+        if shouldDrag?(p, bounds.size) == false {
+            super.mouseDown(with: event)
+            return
+        }
         if event.clickCount >= 2 {
             onDoubleClick?()
             return
         }
-        let p = convert(event.locationInWindow, from: nil)
-        if shouldDrag?(p, bounds.size) ?? true {
-            // 原生拖拽循环（与 movableByWindowBackground 同机制）：硬件级跟手
-            window?.performDrag(with: event)
-        } else {
-            super.mouseDown(with: event)   // SwiftUI 手势接管（悬停按钮 / OCR 划选）
-        }
+        // 原生拖拽循环（与 movableByWindowBackground 同机制）：硬件级跟手
+        window?.performDrag(with: event)
     }
 }
 

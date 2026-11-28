@@ -85,3 +85,31 @@ final class AnnotateSelectionTests: XCTestCase {
         XCTAssertEqual(m.nextEscStage(), .cancelEditor, "画布空了才关编辑器")
     }
 }
+
+/// WP8.1：贴图重钉——顶左角（用户可见位置）分毫不差 + zoom/同图还原。
+/// 尺寸由内容+zoom 驱动（SwiftUI 固有尺寸），一致态下重建尺寸亦一致。
+final class PinRepinFrameTests: XCTestCase {
+    func testRepinPositionAndZoomPreserved() {
+        let controller = PinController.shared
+        let img = NSImage(size: NSSize(width: 120, height: 80))
+        img.lockFocus(); NSColor.systemTeal.setFill(); NSRect(x: 0, y: 0, width: 120, height: 80).fill(); img.unlockFocus()
+        let panel = controller.pin(image: img, at: NSPoint(x: 210, y: 330))
+        let settled = expectation(description: "initial settle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { settled.fulfill() }
+        wait(for: [settled], timeout: 1)
+        let frameBefore = panel.frame
+        let zoomBefore = controller.modelsByPanel[panel]?.zoom
+        guard let undo = controller.closeWithUndo(panel) else { return XCTFail("应返回撤销闭包") }
+        XCTAssertFalse(panel.isVisible)
+        undo()   // 重钉（原对象归位）
+        let settled2 = expectation(description: "repin settle")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { settled2.fulfill() }
+        wait(for: [settled2], timeout: 1)
+        defer { if let restored = controller.pins.last { controller.close(restored) } }
+        guard let restored = controller.pins.last else { return XCTFail("撤销后应重钉") }
+        XCTAssertEqual(restored.frame.minX, frameBefore.minX, "左缘位置不变")
+        XCTAssertEqual(restored.frame.maxY, frameBefore.maxY, "顶缘位置不变（用户可见位置分毫不差）")
+        XCTAssertEqual(controller.modelsByPanel[restored]?.zoom, zoomBefore, "缩放还原")
+        XCTAssertNotNil(controller.modelsByPanel[restored]?.currentImage, "同图在位")
+    }
+}
