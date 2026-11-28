@@ -208,6 +208,7 @@ struct TextResultView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RubickTheme.primary(scheme).opacity(0.3), lineWidth: 0.8))
         .shadow(color: RubickTheme.emerald.opacity(0.15), radius: 10)
+        .rimSignature()   // WP11.3 签名缘光
     }
 
     @State private var grabOffset: CGPoint?

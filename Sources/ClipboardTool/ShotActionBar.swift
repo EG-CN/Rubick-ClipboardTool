@@ -100,5 +100,6 @@ struct ShotActionView: View {
         .frame(width: 232, height: 56)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(RubickTheme.hairline(scheme), lineWidth: 0.5))
+        .rimSignature()   // WP11.3 签名缘光
     }
 }
