@@ -121,21 +121,21 @@ struct ShellDockView: View {
     private var hintPill: some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(RubickTheme.emerald)
+                .fill(RubickTheme.primary(scheme))
                 .frame(width: 6, height: 6)
-                .shadow(color: RubickTheme.emerald, radius: 3)
+                .shadow(color: RubickTheme.primary(scheme), radius: 3)
             Text("随手夹 · Dock 模式")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.92))
-            Rectangle().fill(Color.white.opacity(0.18)).frame(width: 1, height: 10)
+                .foregroundStyle(RubickTheme.onSurface(scheme))
+            Rectangle().fill(RubickTheme.hairline(scheme)).frame(width: 1, height: 10)
             Text("\(HotkeyManager.shared.panelShortcutDisplay) 收起 · 拖拽卡片至任意应用")
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.45))
+                .foregroundStyle(RubickTheme.muted(scheme))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(Capsule().fill(Color(red: 0.05, green: 0.06, blue: 0.078).opacity(0.82)))
-        .overlay(Capsule().strokeBorder(RubickTheme.emerald.opacity(0.2), lineWidth: 1))
+        .background(Capsule().fill(RubickTheme.glassFill(scheme)))
+        .overlay(Capsule().strokeBorder(RubickTheme.glassBorder(scheme), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
     }
 
@@ -147,7 +147,7 @@ struct ShellDockView: View {
             if items.isEmpty {
                 Text("魔典空空如也 — 复制点东西试试")
                     .font(.system(size: 12))
-                    .foregroundStyle(Color.white.opacity(0.4))
+                    .foregroundStyle(RubickTheme.muted(scheme))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 60)
             } else {
@@ -166,16 +166,16 @@ struct ShellDockView: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(red: 0.043, green: 0.052, blue: 0.07).opacity(0.86))
+                .fill(RubickTheme.glassFill(scheme))
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                .strokeBorder(RubickTheme.glassBorder(scheme), lineWidth: 1)
         )
-        // 顶部翡翠缘光线（稿 inset-x-8 via-primary/70）
+        // 顶部主色缘光线（稿 inset-x-8 via-primary/70）
         .overlay(alignment: .top) {
-            LinearGradient(colors: [.clear, RubickTheme.emerald.opacity(0.7), .clear],
+            LinearGradient(colors: [.clear, RubickTheme.primary(scheme).opacity(0.7), .clear],
                            startPoint: .leading, endPoint: .trailing)
                 .frame(height: 1.5)
                 .padding(.horizontal, 32)
@@ -187,31 +187,31 @@ struct ShellDockView: View {
         HStack(spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(LinearGradient(colors: [RubickTheme.emerald.opacity(0.5), Color.white.opacity(0.12)],
+                    .fill(LinearGradient(colors: [RubickTheme.primary(scheme).opacity(0.5), Color.white.opacity(0.12)],
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .shadow(color: RubickTheme.emerald.opacity(0.35), radius: 6)
+                    .shadow(color: RubickTheme.primary(scheme).opacity(0.35), radius: 6)
                 RoundedRectangle(cornerRadius: 11)
-                    .fill(Color(red: 0.06, green: 0.07, blue: 0.09))
+                    .fill(RubickTheme.surfaceContainer(scheme))
                     .padding(1)
                 Image(systemName: "diamond")
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(RubickTheme.emerald)
+                    .foregroundStyle(RubickTheme.primary(scheme))
             }
             .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text("拉比克")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Color.white.opacity(0.95))
+                    .font(RubickTheme.brandFont(13, .bold))
+                    .foregroundStyle(RubickTheme.onSurface(scheme))
                 Text("DOCK")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .kerning(1.2)
-                    .foregroundStyle(RubickTheme.emerald)
+                    .foregroundStyle(RubickTheme.primary(scheme))
             }
         }
         .padding(.leading, 12)
         .padding(.vertical, 10)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1, height: 44)
+            Rectangle().fill(RubickTheme.hairline(scheme)).frame(width: 1, height: 44)
         }
         .padding(.trailing, 10)
     }
@@ -265,7 +265,7 @@ struct ShellDockView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 5))
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(isActive ? RubickTheme.emerald.opacity(0.4) : Color.black.opacity(0.12), lineWidth: 1)
+                        .strokeBorder(isActive ? RubickTheme.primary(scheme).opacity(0.4) : Color.black.opacity(0.12), lineWidth: 1)
                 )
             shelfCaption(item, isActive: isActive)
                 .padding(.horizontal, 2)
@@ -275,7 +275,7 @@ struct ShellDockView: View {
         .background(RoundedRectangle(cornerRadius: 9).fill(Color(red: 0.984, green: 0.976, blue: 0.961)))
         .overlay(
             RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(isActive ? RubickTheme.emerald : Color.black.opacity(0.18), lineWidth: isActive ? 2 : 0.8)
+                .strokeBorder(isActive ? RubickTheme.primary(scheme) : Color.black.opacity(0.18), lineWidth: isActive ? 2 : 0.8)
         )
         .shadow(color: .black.opacity(0.5), radius: 9, y: 5)
     }
@@ -297,9 +297,9 @@ struct ShellDockView: View {
                 if isActive {
                     Text("LIVE")
                         .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                         .padding(.horizontal, 4).padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(RubickTheme.emerald))
+                        .background(RoundedRectangle(cornerRadius: 3).fill(RubickTheme.primary(scheme)))
                         .padding(3)
                 }
             }
@@ -318,7 +318,7 @@ struct ShellDockView: View {
                 HStack {
                     Text(PanelState.isLink(item.text ?? "") ? PanelState.displayDomain(item.text ?? "") : "snippet")
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(RubickTheme.emerald)
+                        .foregroundStyle(RubickTheme.primary(scheme))
                     Spacer()
                     Image(systemName: PanelState.isLink(item.text ?? "") ? "link" : "chevron.left.forwardslash.chevron.right")
                         .font(.system(size: 9))
@@ -375,9 +375,9 @@ struct ShellDockView: View {
             Spacer(minLength: 4)
             if isActive {
                 Circle()
-                    .fill(RubickTheme.emerald)
+                    .fill(RubickTheme.primary(scheme))
                     .frame(width: 7, height: 7)
-                    .shadow(color: RubickTheme.emerald, radius: 3)
+                    .shadow(color: RubickTheme.primary(scheme), radius: 3)
                     .padding(.top, 3)
             }
         }
@@ -423,15 +423,15 @@ struct ShellDockView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 5)
-        .background(Capsule().fill(Color(red: 0.12, green: 0.14, blue: 0.17).opacity(0.92)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .background(Capsule().fill(RubickTheme.glassFill(scheme)))
+        .overlay(Capsule().strokeBorder(RubickTheme.glassBorder(scheme), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 6, y: 3)
     }
 
     private func tapZone(symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 12))
-            .foregroundStyle(Color.white.opacity(0.85))
+            .foregroundStyle(RubickTheme.onSurface(scheme))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onEnded { v in
                 if hypot(v.translation.width, v.translation.height) < 6 { action() }

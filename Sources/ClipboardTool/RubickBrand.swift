@@ -3,6 +3,11 @@ import SwiftUI
 
 /// One line emblem shared by the menu bar, settings and packaged app icon.
 enum RubickBrand {
+    /// 展示版本号：Bundle 取值失败回落“开发版”（全项目唯一版本文案来源）
+    static var displayVersion: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "开发版"
+    }
+
     static func image(size: CGFloat, appIcon: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { bounds in
             NSGraphicsContext.saveGraphicsState()

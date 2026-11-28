@@ -680,6 +680,7 @@ struct HistoryPanelView: View {
     @ObservedObject var panelKeys = PanelKeyConfig.shared
     @Environment(\.colorScheme) private var scheme
     @State private var selected: Int = 0
+    @State private var pasteHover = false
     @FocusState private var searchFocused: Bool
 
     private var items: [ClipboardItem] { store.items.filter { panelState.matches($0) } }
@@ -740,7 +741,7 @@ struct HistoryPanelView: View {
         HStack(spacing: 7) {
             RubickEmblem(size: 13)
             Text("拉比克")
-                .font(.system(size: 15, weight: .semibold))
+                .font(RubickTheme.brandFont(15))
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 9))
                 .foregroundStyle(RubickTheme.muted(scheme).opacity(0.5))
@@ -859,10 +860,10 @@ struct HistoryPanelView: View {
                 .foregroundStyle(RubickTheme.muted(scheme))
             Text("删除所选")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.red)
+                .foregroundStyle(RubickTheme.danger(scheme))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(Color.red.opacity(0.1)))
+                .background(Capsule().fill(RubickTheme.danger(scheme).opacity(0.1)))
                 .contentShape(Capsule())
                 .nonKeyTap { HistoryPanelController.shared.deleteMultiSelection() }
             Text("取消选择")
@@ -874,7 +875,7 @@ struct HistoryPanelView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 5)
-        .background(Color.red.opacity(0.04))
+        .background(RubickTheme.danger(scheme).opacity(0.04))
     }
 
     private func metaText(_ item: ClipboardItem) -> String? {
@@ -1245,10 +1246,10 @@ struct HistoryPanelView: View {
             color = RubickTheme.primary(scheme)
             label = isLink ? "链接" : "文本"
         case .image:
-            color = .blue
+            color = RubickTheme.info(scheme)
             label = "图片"
         case .file:
-            color = .red
+            color = RubickTheme.danger(scheme)
             label = "文件"
         }
         return Text(label)
@@ -1285,8 +1286,10 @@ struct HistoryPanelView: View {
                 Button { HistoryPanelController.shared.activate(item, copyOnly: false) } label: {
                     Text("粘贴 ↵").font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white).padding(.horizontal, 18).frame(height: 36)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.primary(scheme)))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.primary(scheme).opacity(pasteHover ? 0.75 : 1)))
+                        .animation(.easeOut(duration: 0.12), value: pasteHover)
                 }.buttonStyle(.plain)
+                .onHover { pasteHover = $0 }
             }
         }
         .padding(.horizontal, 18)

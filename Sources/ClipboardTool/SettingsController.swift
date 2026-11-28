@@ -275,7 +275,7 @@ struct SettingsView: View {
         }
         .frame(minWidth: 800, idealWidth: 840, maxWidth: .infinity, minHeight: 550, idealHeight: 590, maxHeight: .infinity)
         // 稿为不透明黑曜石（obsidian-900）——behind-window 毛玻璃会把桌面内容透进来
-        .background(Color(red: 0.063, green: 0.067, blue: 0.086))
+        .background(RubickTheme.panelBase(scheme))
         .tint(RubickTheme.primary(scheme))
         .onAppear {
             autoLaunch = SMAppService.mainApp.status == .enabled
@@ -301,8 +301,8 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 brandEmblem(28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("拉比克").font(.system(size: 15, weight: .semibold))
-                    Text("v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.8") Preferences")
+                    Text("拉比克").font(RubickTheme.brandFont(15))
+                    Text("v\(RubickBrand.displayVersion) Preferences")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(RubickTheme.muted(scheme).opacity(0.75))
                 }
@@ -368,7 +368,7 @@ struct SettingsView: View {
             .padding(.vertical, 12)
         }
         .frame(width: 206)
-        .background(Color(red: 0.039, green: 0.043, blue: 0.055))
+        .background(RubickTheme.panelSidebar(scheme))
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1)
         }
@@ -591,7 +591,7 @@ struct SettingsView: View {
                 if let err = recorder.errorMessage {
                     Text(err)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(RubickTheme.danger(scheme))
                 }
                 HStack {
                     Spacer()
@@ -713,23 +713,25 @@ struct SettingsView: View {
     /// 蓝图网格 + 环境辉光 + 麻绳与拍立得卡实时预览
     private var clotheslineLivePreview: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(Color(red: 0.039, green: 0.043, blue: 0.055))
+            RoundedRectangle(cornerRadius: 12).fill(RubickTheme.panelBase(scheme))
             Canvas { ctx, size in
                 let step: CGFloat = 16
+                // 蓝图网格双态（设计规范 §6：dark=white 2% / light=black 3%）
+                let gridColor: Color = scheme == .dark ? Color.white.opacity(0.02) : Color.black.opacity(0.03)
                 var y: CGFloat = 0
                 while y < size.height {
                     ctx.stroke(Path { $0.move(to: .init(x: 0, y: y)); $0.addLine(to: .init(x: size.width, y: y)) },
-                               with: .color(.white.opacity(0.02)), lineWidth: 1)
+                               with: .color(gridColor), lineWidth: 1)
                     y += step
                 }
                 var x: CGFloat = 0
                 while x < size.width {
                     ctx.stroke(Path { $0.move(to: .init(x: x, y: 0)); $0.addLine(to: .init(x: x, y: size.height)) },
-                               with: .color(.white.opacity(0.02)), lineWidth: 1)
+                               with: .color(gridColor), lineWidth: 1)
                     x += step
                 }
             }
-            RadialGradient(colors: [RubickTheme.emerald.opacity(0.10), .clear],
+            RadialGradient(colors: [RubickTheme.primary(scheme).opacity(0.10), .clear],
                            center: UnitPoint(x: 0.5, y: 0.35), startRadius: 10, endRadius: 280)
             VStack(spacing: 8) {
                 HStack(spacing: 5) {
@@ -879,7 +881,7 @@ struct SettingsView: View {
             .foregroundStyle(RubickTheme.emerald)
             .frame(width: 52)
             .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+            .background(RoundedRectangle(cornerRadius: 6).fill(RubickTheme.surfaceHigh(scheme)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8))
     }
 
@@ -1284,13 +1286,13 @@ struct SettingsView: View {
         VStack(spacing: 10) {
             brandEmblem(72)
                 .padding(.top, 40)
-            Text("拉比克").font(.system(size: 17, weight: .bold))
+            Text("拉比克").font(RubickTheme.brandFont(17, .bold))
             Text("Rubick · 剪贴板与截图")
                 .font(.system(size: 10.5, weight: .medium))
                 .tracking(1.2)
                 .textCase(.uppercase)
                 .foregroundStyle(RubickTheme.primary(scheme).opacity(0.85))
-            Text("版本 " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版"))
+            Text("版本 \(RubickBrand.displayVersion)")
                 .font(.system(size: 11))
                 .foregroundStyle(RubickTheme.muted(scheme))
             Text("菜单栏常驻的剪贴板历史与截图钉图工具。\n剪贴板历史保存在本机。")
