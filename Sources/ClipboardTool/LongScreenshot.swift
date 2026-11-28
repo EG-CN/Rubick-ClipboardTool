@@ -343,6 +343,7 @@ final class LongScreenshot {
         let displayID = CGDirectDisplayID(num.uint32Value)
 
         Toast.shared.hide()
+        Toast.shared.showLoading("长截图采集中…")
         LongShotHUD.shared.show(rect: rect, screen: screen)
         LongShotHUD.shared.setMode(mode)
         FileTrace.log("start rect=\(NSStringFromRect(rect)) mode=\(mode == .auto ? "auto" : "manual")")
@@ -561,6 +562,7 @@ final class LongScreenshot {
                 let preview = Self.makePreview(frames: frames, positions: positions, stickyHeight: stickyHeight)
                 await MainActor.run {
                     LongShotHUD.shared.update(frames: frames.count, totalPx: totalPx, percent: percent, preview: preview)
+                    Toast.shared.update("长截图采集中 \(Int(percent * 100))%")
                 }
             }
 

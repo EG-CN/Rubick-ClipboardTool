@@ -164,15 +164,17 @@ final class AnnotateModel: ObservableObject {
             Toast.shared.showImportant("没有可翻译的文字")
             return
         }
-        Toast.shared.show("翻译中…（\(TranslationService.shared.engineLabel)）")
+        Toast.shared.showLoading("翻译中…（\(TranslationService.shared.engineLabel)）")
         TranslationService.shared.translate(target) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch result {
                 case .success(let t):
+                    Toast.shared.hide()
                     self.ocrText = self.ocrText ?? target
                     self.translatedText = t
                 case .failure(let err):
+                    Toast.shared.hide()
                     Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                 }
             }

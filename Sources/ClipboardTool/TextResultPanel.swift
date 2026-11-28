@@ -97,13 +97,15 @@ final class TextResultPanel: NSObject, NSWindowDelegate {
     }
 
     private func translateThenShow(_ text: String) {
-        Toast.shared.show("翻译中…（\(TranslationService.shared.engineLabel)）")
+        Toast.shared.showLoading("翻译中…（\(TranslationService.shared.engineLabel)）")
         TranslationService.shared.translate(text) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let translated):
+                    Toast.shared.hide()
                     self.show(kind: .translation, source: text, result: translated)
                 case .failure(let err):
+                    Toast.shared.hide()
                     Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                 }
             }

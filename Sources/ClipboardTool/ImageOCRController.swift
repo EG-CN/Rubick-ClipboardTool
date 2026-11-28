@@ -65,9 +65,17 @@ final class ImageOCRController {
         } else {
             rectInPixels = nil
         }
-        Toast.shared.show("正在识别文字…")
+        Toast.shared.showLoading("识别中…")
+        // 大图 accurate 路径可能十余秒：8 秒后追加进行中提示
+        let staleToast = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
+            Toast.shared.update("仍在识别，大图可能需要十余秒…")
+        }
         OCRService.shared.recognize(image: image, rect: rectInPixels) { result in
             DispatchQueue.main.async {
+                staleToast.cancel()
+                Toast.shared.hide()
                 switch result {
                 case .success(let r):
                     guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

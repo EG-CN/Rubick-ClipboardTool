@@ -155,12 +155,13 @@ final class CaptureController {
             Toast.shared.show("已取消延时截图")
             return
         }
-        Toast.shared.show("⏳ 倒计时开始，再按 ⌘⇧G 可取消", duration: 1.2)
+        // 交互规范 §7：常驻进行态 + 每秒 update 原地刷新，不再逐秒重发新 Toast（消除闪替）
+        Toast.shared.show("3 秒后截图 · 再按 ⌘⇧G 可取消", kind: .info, duration: 0)
         delayTask = Task { @MainActor in
             let seconds = UserDefaults.standard.object(forKey: "capture.delaySeconds") as? Int ?? 3
             for remain in stride(from: max(seconds, 1), through: 1, by: -1) {
                 if Task.isCancelled { return }
-                Toast.shared.show("⏳ \(remain) 秒后进入截图…", duration: 1.1)
+                Toast.shared.update("⏳ \(remain) 秒后进入截图…")
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
             guard !Task.isCancelled else { return }
@@ -195,6 +196,8 @@ final class CaptureController {
         InlineScreenshotController.shared.close(restoreFocus: true)
         delayTask?.cancel()
         delayTask = nil
+        // 延时倒计时是 duration 0 的常驻 Toast：被其它热键取消时必须一并清掉，否则常驻不散
+        Toast.shared.hide()
         ClotheslineController.shared.suspendForCapture()
         if mode == "system" {
             systemFallback()
@@ -539,13 +542,14 @@ final class CaptureController {
 
     /// 划图翻译：Vision 本地 OCR → 自动翻译 → 结果面板
     private func runOCRTranslate(_ image: NSImage) {
-        Toast.shared.show("识别文字并翻译中…")
+        Toast.shared.showLoading("识别文字并翻译中…")
         OCRService.shared.recognize(image: image) { result in
             DispatchQueue.main.async {
                 switch result {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else {
+                        Toast.shared.hide()
                         Toast.shared.showImportant("该区域未识别到文字")
                         return
                     }
@@ -553,13 +557,16 @@ final class CaptureController {
                         DispatchQueue.main.async {
                             switch t {
                             case .success(let translated):
+                                Toast.shared.hide()
                                 TextResultPanel.shared.show(kind: .translation, source: text, result: translated)
                             case .failure(let err):
+                                Toast.shared.hide()
                                 Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                             }
                         }
                     }
                 case .failure(let err):
+                    Toast.shared.hide()
                     Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
