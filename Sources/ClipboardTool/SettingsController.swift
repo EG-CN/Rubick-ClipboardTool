@@ -616,22 +616,6 @@ struct SettingsView: View {
                     }
                 }
                 settingCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("开机自启动", isOn: $autoLaunch)
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                            .onChange(of: autoLaunch) { newValue in
-                                do {
-                                    if newValue { try SMAppService.mainApp.register() }
-                                    else { try SMAppService.mainApp.unregister() }
-                                } catch {
-                                    autoLaunch = SMAppService.mainApp.status == .enabled
-                                }
-                            }
-                        Text("登录后自动在后台运行，随时呼出。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                    }
-                }
-                settingCard {
                     HStack {
                         Text("外观").font(.system(size: 14))
                         Spacer()
