@@ -533,7 +533,8 @@ struct SettingsView: View {
                     Spacer()
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    overviewHeading("常用操作")
+                    RubickSectionHeader(zh: "常用操作", en: "Operations")
+                        .padding(.bottom, 10)
                     overviewAction("剪贴板历史", action: .togglePanel) {
                         SettingsController.shared.close()
                         HistoryPanelController.shared.show(fromHotkey: true)
@@ -545,13 +546,15 @@ struct SettingsView: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    overviewHeading("系统权限")
+                    RubickSectionHeader(zh: "系统权限", en: "Permissions")
+                        .padding(.bottom, 10)
                     permissionRow("屏幕录制", allowed: screenAllowed, privacy: "Privacy_ScreenCapture")
                     Divider().opacity(0.35)
                     permissionRow("辅助功能", allowed: trusted, privacy: "Privacy_Accessibility")
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    overviewHeading("启动")
+                    RubickSectionHeader(zh: "启动", en: "Startup")
+                        .padding(.bottom, 10)
                     HStack {
                         Text("开机自动启动")
                         Spacer()
@@ -572,11 +575,6 @@ struct SettingsView: View {
             .font(.system(size: 14))
             .padding(32)
         }
-    }
-
-    private func overviewHeading(_ text: String) -> some View {
-        RubickSectionHeader(zh: text)
-            .padding(.bottom, 10)
     }
 
     private func overviewAction(_ title: String, action: HotkeyManager.Action,
@@ -678,7 +676,7 @@ struct SettingsView: View {
                     .onTapGesture { recorder.errorMessage = nil }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionLabel("全局快捷键")
+                    RubickSectionHeader(zh: "全局快捷键", en: "Global")
                     VStack(spacing: 0) {
                         ForEach(HotkeyManager.Action.allCases, id: \.rawValue) { action in
                             globalRow(action)
@@ -688,7 +686,7 @@ struct SettingsView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionLabel("面板内快捷键（面板打开时生效）")
+                    RubickSectionHeader(zh: "面板内快捷键", en: "Panel")
                     VStack(spacing: 0) {
                         ForEach(PanelKeyConfig.PanelAction.allCases, id: \.rawValue) { action in
                             panelRow(action)
@@ -698,7 +696,7 @@ struct SettingsView: View {
                     .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    sectionLabel("标注编辑器快捷键（截图标注时生效）")
+                    RubickSectionHeader(zh: "标注编辑器快捷键", en: "Annotate")
                     VStack(spacing: 0) {
                         ForEach(AnnotateKeyConfig.Action.allCases, id: \.rawValue) { action in
                             annotateRow(action)
@@ -730,12 +728,6 @@ struct SettingsView: View {
         }
     }
 
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(RubickTheme.muted(scheme))
-            .padding(.top, 4)
-    }
 
     private func keyDisplay(_ text: String, recording: Bool) -> some View {
         Text(text)

@@ -21,35 +21,6 @@ struct RubickSectionHeader: View {
     }
 }
 
-/// 玻璃分组行容器：暗 white 3.5% 底 + white 6% 边；亮 white 65% 底 + black 6% 边；悬停提亮
-struct RubickGroupRow<Content: View>: View {
-    let content: Content
-    @Environment(\.colorScheme) private var scheme
-    @State private var hovering = false
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    private var baseFill: Color {
-        hovering ? (scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.04))
-                 : (scheme == .dark ? Color.white.opacity(0.035) : Color.white.opacity(0.65))
-    }
-    private var baseBorder: Color {
-        scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06)
-    }
-
-    var body: some View {
-        content
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: RubickTheme.radiusXL).fill(baseFill))
-            .overlay(RoundedRectangle(cornerRadius: RubickTheme.radiusXL)
-                .strokeBorder(baseBorder, lineWidth: 1))
-    }
-}
-
 /// 自绘分段（选中态同 featured 语言），替换全部 Picker(.segmented)
 struct RubickSegmented: View {
     let titles: [String]
