@@ -600,14 +600,16 @@ final class LongScreenshot {
 
     private init() {}
 
-    var enabled: Bool { UserDefaults.standard.object(forKey: "capture.longShot") as? Bool ?? false }
+    /// 与设置侧 @AppStorage("capture.longShot") 默认值保持一致：未落盘时不得判"关"，
+    /// 否则设置里开关显示为开、功能却弹"未开启"（2026-11-28 用户实测踩中）
+    var enabled: Bool { UserDefaults.standard.object(forKey: "capture.longShot") as? Bool ?? true }
 
     /// rect：AppKit 全局坐标（左下原点）的框选区域；mode 本次采集的滚动控制模式
     func start(rect: CGRect, mode requested: LongShotMode = .manual) {
         guard !running else { return }
         defer { if !running { ClotheslineController.shared.resumeAfterCapture() } }
         guard enabled else {
-            Toast.shared.showImportant("长截图未开启：设置 → 截图")
+            Toast.shared.showImportant("长截图未开启：设置 → 截图与钉图")
             return
         }
         var rect = rect
