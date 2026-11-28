@@ -22,6 +22,8 @@ final class Toast {
     private var panel: NSPanel?
     private var timer: Timer?
     private var currentAction: ToastAction?
+    /// 当前语义态：update() 原地刷新时保留（设计侧裁决：不得回退 .info）
+    internal private(set) var currentKind: ToastKind = .success
 
     private init() {}
 
@@ -29,6 +31,7 @@ final class Toast {
     func show(_ text: String, kind: ToastKind = .success, duration: TimeInterval = 1.8,
               action: ToastAction? = nil) {
         // 交互规范第 5 条：动作点击后 Toast 必须隐藏（内部处理，调用方只给裸 handler）
+        currentKind = kind
         currentAction = action.map { a in
             ToastAction(title: a.title) { [weak self] in
                 a.handler()
@@ -85,7 +88,7 @@ final class Toast {
     /// 原地更新文本（延时倒计时等）：只换内容，不重置位置与计时器
     func update(_ text: String) {
         guard let p = panel, p.isVisible else { return }
-        let host = NSHostingView(rootView: ToastView(text: text, kind: .info, action: currentAction))
+        let host = NSHostingView(rootView: ToastView(text: text, kind: currentKind, action: currentAction))
         let size = host.fittingSize
         p.setContentSize(size)
         p.contentView = host
@@ -97,6 +100,7 @@ final class Toast {
         timer?.invalidate()
         timer = nil
         currentAction = nil
+        currentKind = .success
         guard let p = panel, p.isVisible else {
             panel?.orderOut(nil)
             return

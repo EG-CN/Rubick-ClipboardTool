@@ -89,3 +89,19 @@ final class UndoableRemovalTests: XCTestCase {
         XCTAssertEqual(store.items.count, 1)
     }
 }
+
+/// WP3.1：update() 必须保留 show 时的语义态（loading 不得回退 .info）
+final class ToastUpdateKindTests: XCTestCase {
+    func testUpdatePreservesKind() {
+        let toast = Toast.shared
+        toast.hide()
+        toast.show("识别中", kind: .loading, duration: 0)
+        XCTAssertEqual(toast.currentKind, .loading)
+        toast.update("仍在识别，大图可能需要十余秒…")
+        XCTAssertEqual(toast.currentKind, .loading, "update 后语义态必须保留")
+        toast.show("完成", kind: .success)
+        XCTAssertEqual(toast.currentKind, .success)
+        toast.hide()
+        XCTAssertEqual(toast.currentKind, .success, "hide 后回落默认")
+    }
+}
