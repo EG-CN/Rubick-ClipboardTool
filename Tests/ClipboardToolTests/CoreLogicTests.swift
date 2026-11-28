@@ -314,14 +314,17 @@ final class V14FeatureTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cbt-meta-" + UUID().uuidString, isDirectory: true)
         let store = HistoryStore(baseDir: dir)
-        store.addImage(solidImage(.green, size: NSSize(width: 64, height: 32)))
+        let img = solidImage(.green, size: NSSize(width: 64, height: 32))
+        // lockFocus 的 backing 随测试执行所在的屏缩放（双屏 1x/2x 混布时 NSScreen.main 会翻）：
+        // 断言实际光栅尺寸，屏依赖断言在整套并行时偶发翻转
+        let rasterW = img.cgImage()?.width ?? 64
+        let rasterH = img.cgImage()?.height ?? 32
+        store.addImage(img)
         let deadline = Date().addingTimeInterval(10)
         while store.items.isEmpty && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
-        // lockFocus backing 随宿主屏缩放：断言与实际像素一致（1x=64×32，2x=128×64）
-        let scale = Int(NSScreen.main?.backingScaleFactor ?? 2)
-        XCTAssertEqual(store.items.first?.metaWidth, 64 * scale)
-        XCTAssertEqual(store.items.first?.metaHeight, 32 * scale)
+        XCTAssertEqual(store.items.first?.metaWidth, rasterW)
+        XCTAssertEqual(store.items.first?.metaHeight, rasterH)
     }
 }
