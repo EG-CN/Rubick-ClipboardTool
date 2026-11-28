@@ -112,13 +112,13 @@ final class AnnotateModel: ObservableObject {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else {
-                        Toast.shared.show("未识别到文字")
+                        Toast.shared.showImportant("未识别到文字")
                         return
                     }
                     self.ocrText = text
                     self.translatedText = nil
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }
@@ -135,14 +135,14 @@ final class AnnotateModel: ObservableObject {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else {
-                        Toast.shared.show("未识别到文字")
+                        Toast.shared.showImportant("未识别到文字")
                         return
                     }
                     self.ocrText = text
                     self.translatedText = nil
                     self.translateSideSelection()
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }
@@ -161,7 +161,7 @@ final class AnnotateModel: ObservableObject {
         }
         let target = text ?? whole
         guard let target = target, !target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            Toast.shared.show("没有可翻译的文字")
+            Toast.shared.showImportant("没有可翻译的文字")
             return
         }
         Toast.shared.show("翻译中…（\(TranslationService.shared.engineLabel)）")
@@ -173,7 +173,7 @@ final class AnnotateModel: ObservableObject {
                     self.ocrText = self.ocrText ?? target
                     self.translatedText = t
                 case .failure(let err):
-                    Toast.shared.show("翻译失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                 }
             }
         }

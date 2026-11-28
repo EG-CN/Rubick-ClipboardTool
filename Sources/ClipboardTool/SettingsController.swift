@@ -449,7 +449,7 @@ struct SettingsView: View {
                                 else { try SMAppService.mainApp.unregister() }
                             } catch {
                                 autoLaunch = SMAppService.mainApp.status == .enabled
-                                Toast.shared.show("无法更改开机启动：" + error.localizedDescription)
+                                Toast.shared.showFailure("无法更改开机启动：" + error.localizedDescription)
                             }
                         }
                 }
@@ -1261,7 +1261,7 @@ struct SettingsView: View {
         let cfg = LLMConfig(baseURL: llmBaseURL, model: llmModel, apiKey: llmKey)
         guard let req = try? TranslationService.llmRequest(config: cfg, systemPrompt: "ping", userText: "ping") else {
             llmTesting = false
-            Toast.shared.show("接口地址无效")
+            Toast.shared.showFailure("接口地址无效")
             return
         }
         URLSession.shared.dataTask(with: req) { data, _, err in
@@ -1272,7 +1272,7 @@ struct SettingsView: View {
                    obj["choices"] != nil {
                     Toast.shared.show("连接成功 · 大模型可用")
                 } else {
-                    Toast.shared.show("连接失败：\(err?.localizedDescription ?? "响应异常")")
+                    Toast.shared.showFailure("连接失败：\(err?.localizedDescription ?? "响应异常")")
                 }
             }
         }.resume()

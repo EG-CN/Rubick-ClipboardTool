@@ -625,7 +625,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     func translateSelected() {
         let items = filteredItems()
         guard items.indices.contains(selectedIndex) else {
-            Toast.shared.show("请先选中一条文本")
+            Toast.shared.showImportant("请先选中一条文本")
             return
         }
         translate(items[selectedIndex])
@@ -633,7 +633,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
     func translate(_ item: ClipboardItem) {
         guard item.kind == .text, let text = item.text, !text.isEmpty else {
-            Toast.shared.show("该条目不是文本")
+            Toast.shared.showImportant("该条目不是文本")
             return
         }
         Toast.shared.show("翻译中…（\(TranslationService.shared.engineLabel)）")
@@ -643,7 +643,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
                 case .success(let translated):
                     TextResultPanel.shared.show(kind: .translation, source: text, result: translated)
                 case .failure(let err):
-                    Toast.shared.show("翻译失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                 }
             }
         }
@@ -652,7 +652,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
     func ocrSelected() {
         let items = filteredItems()
         guard items.indices.contains(selectedIndex) else {
-            Toast.shared.show("请先选中一张图片")
+            Toast.shared.showImportant("请先选中一张图片")
             return
         }
         ocr(items[selectedIndex])
@@ -660,7 +660,7 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
     func ocr(_ item: ClipboardItem) {
         guard item.kind == .image, let img = store.imageFor(item) else {
-            Toast.shared.show("该条目不是图片")
+            Toast.shared.showImportant("该条目不是图片")
             return
         }
         close()

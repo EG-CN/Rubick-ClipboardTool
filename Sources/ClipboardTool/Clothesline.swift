@@ -321,7 +321,7 @@ final class ClotheslineController {
     }
     func toggle(fromHotkey: Bool = false) {
         if entries.isEmpty { refreshStyle() }
-        guard !suspended else { Toast.shared.show("请先完成或取消截图，再打开随手夹"); return }
+        guard !suspended else { Toast.shared.showImportant("请先完成或取消截图，再打开随手夹"); return }
         let entry = entries.first { $0.screen.frame.contains(NSEvent.mouseLocation) } ?? entries.first
         guard let entry, !entry.view.dragging, !entry.view.receivingFiles else { return }
         if entry.view.expanded {
@@ -439,7 +439,7 @@ final class ClotheslineController {
             guard NSPasteboard.general.changeCount == version,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
                   let current = Self.editableFocus(in: target), CFEqual(focused, current) else {
-                Toast.shared.show("已复制 · 输入位置已变化，请手动粘贴"); return
+                Toast.shared.showImportant("已复制 · 输入位置已变化，请手动粘贴"); return
             }
             simulatePaste()
             if let view { view.completeTaking(accepted: true) }

@@ -104,7 +104,7 @@ final class TextResultPanel: NSObject, NSWindowDelegate {
                 case .success(let translated):
                     self.show(kind: .translation, source: text, result: translated)
                 case .failure(let err):
-                    Toast.shared.show("翻译失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                 }
             }
         }

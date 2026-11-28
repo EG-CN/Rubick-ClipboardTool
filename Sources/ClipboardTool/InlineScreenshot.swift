@@ -649,10 +649,10 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
                 switch result {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if text.isEmpty { Toast.shared.show("未识别到文字") }
+                    if text.isEmpty { Toast.shared.showImportant("未识别到文字") }
                     else { TextResultPanel.shared.show(kind: .ocr, source: "", result: text) }
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }
@@ -667,18 +667,18 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
                 switch result {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { Toast.shared.show("未识别到文字"); return }
+                    guard !text.isEmpty else { Toast.shared.showImportant("未识别到文字"); return }
                     Toast.shared.show("翻译中…（\(TranslationService.shared.engineLabel)）")
                     TranslationService.shared.translate(text) { tResult in
                         DispatchQueue.main.async {
                             switch tResult {
                             case .success(let t): TextResultPanel.shared.show(kind: .translation, source: text, result: t)
-                            case .failure(let err): Toast.shared.show("翻译失败：\(err.localizedDescription)")
+                            case .failure(let err): Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                             }
                         }
                     }
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }

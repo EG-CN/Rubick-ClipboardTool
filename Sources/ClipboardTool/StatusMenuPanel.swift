@@ -244,8 +244,7 @@ final class StatusMenuView: NSView {
         // 玻璃底 + 双态描边
         RubickTheme.nsGlassFill(dark: d).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 16, yRadius: 16).fill()
-        RubickTheme.glassBorder(d == false ? .light : .dark)
-            .withAlphaComponent(d ? 0.1 : 0.12).setStroke()
+        RubickTheme.nsGlassBorder(dark: d, alpha: d ? 1.0 : 1.2).setStroke()
         let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 16, yRadius: 16)
         border.lineWidth = 1; border.stroke()
         // 顶部镜面高光：1px 主色渐变（稿 specular rim）
@@ -450,8 +449,8 @@ final class StatusMenuView: NSView {
                 if entry.style == .toggle { label += entry.isOn ? "，已开启" : "，已关闭" }
                 if let sc = entry.shortcut { label += "，\(sc)" }
                 let el = NSAccessibilityElement.element(withRole: role,
-                                                        label: label,
                                                         frame: entryRect(si: si, ei: ei),
+                                                        label: label,
                                                         parent: self)
                 children.append(el)
             }

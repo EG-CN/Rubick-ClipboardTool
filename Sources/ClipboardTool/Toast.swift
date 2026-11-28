@@ -92,7 +92,7 @@ final class Toast {
         timer = nil
         currentAction = nil
         guard let p = panel, p.isVisible else {
-            p?.orderOut(nil)
+            panel?.orderOut(nil)
             return
         }
         animate(p, visible: false) {

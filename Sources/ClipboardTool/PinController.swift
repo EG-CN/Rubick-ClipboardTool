@@ -347,7 +347,7 @@ struct PinImageView: View {
     /// 钉图 OCR：显示坐标 → 图片点坐标 → 像素坐标 → Vision 识别（功能清单 12.2.1）
     private func runPinOCR(_ displayRect: CGRect?) {
         guard let cg = displayImage.cgImage() else {
-            Toast.shared.show("无法读取图片")
+            Toast.shared.showFailure("无法读取图片")
             return
         }
         let displayScale = max(fitScale * model.zoom, 0.001)
@@ -367,12 +367,12 @@ struct PinImageView: View {
                 switch result {
                 case .success(let r):
                     guard !r.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                        Toast.shared.show("该区域未识别到文字")
+                        Toast.shared.showImportant("该区域未识别到文字")
                         return
                     }
                     TextResultPanel.shared.show(kind: .ocr, source: "", result: r.text)
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }

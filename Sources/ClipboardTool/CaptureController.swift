@@ -546,7 +546,7 @@ final class CaptureController {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else {
-                        Toast.shared.show("该区域未识别到文字")
+                        Toast.shared.showImportant("该区域未识别到文字")
                         return
                     }
                     TranslationService.shared.translate(text) { t in
@@ -555,12 +555,12 @@ final class CaptureController {
                             case .success(let translated):
                                 TextResultPanel.shared.show(kind: .translation, source: text, result: translated)
                             case .failure(let err):
-                                Toast.shared.show("翻译失败：\(err.localizedDescription)")
+                                Toast.shared.showFailure("翻译失败：\(err.localizedDescription)")
                             }
                         }
                     }
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }
@@ -575,13 +575,13 @@ final class CaptureController {
                 case .success(let r):
                     let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else {
-                        Toast.shared.show("该区域未识别到文字")
+                        Toast.shared.showImportant("该区域未识别到文字")
                         return
                     }
                     writeTextToPasteboard(text)
                     Toast.shared.show("已复制 \(text.count) 个字 · ⌘V 粘贴")
                 case .failure(let err):
-                    Toast.shared.show("识别失败：\(err.localizedDescription)")
+                    Toast.shared.showFailure("识别失败：\(err.localizedDescription)")
                 }
             }
         }
@@ -937,7 +937,7 @@ final class PermissionGuide {
                 self?.finish(true)
             } else if attempts >= 200 {   // 给用户足够时间完成系统设置；不自动启动系统截图
                 t.invalidate()
-                Toast.shared.show("若已开启权限，请退出并重新打开「拉比克截图测试版」")
+                Toast.shared.showImportant("若已开启权限，请退出并重新打开「拉比克截图测试版」")
                 self?.panel?.makeKeyAndOrderFront(nil)
             }
         }

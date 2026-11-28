@@ -334,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pb = NSPasteboard.general
         guard let data = pb.data(forType: .png) ?? pb.data(forType: .tiff),
               let img = NSImage(data: data), img.size.width > 0 else {
-            Toast.shared.show("剪贴板中没有图片（先复制或截图一张）")
+            Toast.shared.showImportant("剪贴板中没有图片（先复制或截图一张）")
             return
         }
         PinController.shared.pin(image: img, at: NSEvent.mouseLocation)
