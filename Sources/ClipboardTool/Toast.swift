@@ -173,6 +173,7 @@ struct ToastView: View {
         .background(RoundedRectangle(cornerRadius: 13).fill(RubickTheme.glassFill(scheme)))
         .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(RubickTheme.glassBorder(scheme), lineWidth: 0.8))
         .shadow(color: .black.opacity(scheme == .dark ? 0.45 : 0.18), radius: 14, y: 6)
+        .rimSignature()
     }
 
     @ViewBuilder
