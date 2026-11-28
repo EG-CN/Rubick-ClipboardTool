@@ -567,16 +567,20 @@ final class LongScreenshot {
         return machine.state
     }
 
+    /// 持锁变更状态机；状态快照在锁内取出、推送在锁外做（NSLock 非重入，
+    /// 锁内调 pushState→machineState 会同线程二次加锁自死锁，2026-11-29 用户实测必现）
     @discardableResult
     private func mutateMachine(_ fn: (inout LongShotStateMachine) -> Bool) -> Bool {
-        stateLock.lock(); defer { stateLock.unlock() }
+        stateLock.lock()
         let ok = fn(&machine)
-        if ok { pushState() }
+        let snapshot = machine.state
+        stateLock.unlock()
+        if ok { pushState(snapshot) }
         return ok
     }
 
-    private func pushState() {
-        let st = machineState()
+    private func pushState(_ snapshot: LongShotState? = nil) {
+        let st = snapshot ?? machineState()
         Task { @MainActor in LongShotHUD.shared.setState(st) }
     }
 
@@ -606,7 +610,11 @@ final class LongScreenshot {
 
     /// rect：AppKit 全局坐标（左下原点）的框选区域；mode 本次采集的滚动控制模式
     func start(rect: CGRect, mode requested: LongShotMode = .manual) {
-        guard !running else { return }
+        // 进行中再触发不静默吞掉（此前无声返回，用户感知为"框选出不来"）
+        guard !running else {
+            Toast.shared.showImportant("已有长截图进行中：⏎ 完成 / Esc 取消后再试")
+            return
+        }
         defer { if !running { ClotheslineController.shared.resumeAfterCapture() } }
         guard enabled else {
             Toast.shared.showImportant("长截图未开启：设置 → 截图与钉图")
