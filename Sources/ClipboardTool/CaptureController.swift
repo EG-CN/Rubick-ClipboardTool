@@ -131,10 +131,11 @@ final class CaptureController {
         beginCapture()
     }
 
-    private var pendingLongMode: LongShotMode = .manual
+    private var pendingLongMode: LongShotMode = .auto
 
-    /// 长截图：框选区域 → 滚动采集 → 行对齐拼接（⌘⇧L 手动 / 菜单可选自动）
-    func captureForLong(auto: Bool = false) {
+    /// 长截图（WP12 微信式）：框选区域 → 控制条选方向 → 程序注入滚动拼接；
+    /// 应用不响应程序滚动时自动降手动模式（见 LongScreenshot.degradeToManual）。
+    func captureForLong(auto: Bool = true) {
         FileTrace.log("captureForLong triggered auto=\(auto)")
         if RecordingController.shared.isRecording {
             FileTrace.log("blocked: 录屏进行中")

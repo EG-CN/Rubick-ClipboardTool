@@ -360,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .init(title: "区域截图", symbol: "camera", shortcut: "⌘⇧A", style: .normal, action: { [weak self] in self?.captureScreenshot() }),
                 .init(title: "划图取字", symbol: "text.viewfinder", shortcut: "⌘⇧X", style: .normal, badge: "OCR", action: { [weak self] in self?.startDragOCR() }),
                 .init(title: "延时截图", symbol: "timer", shortcut: "⌘⌥⇧G", style: .normal, action: { [weak self] in self?.captureDelayedAction() }),
-                .init(title: "长截图（实验）", symbol: "photo.on.rectangle.angled", shortcut: "⌘⇧L", style: .normal, action: { [weak self] in self?.captureLongShot() }),
+                .init(title: "长截图（自动滚动拼接）", symbol: "photo.on.rectangle.angled", shortcut: "⌘⇧L", style: .normal, action: { [weak self] in self?.captureLongShot() }),
                 .init(title: "录屏", symbol: "record.circle", shortcut: "⌘⌥R", style: .normal, action: { [weak self] in self?.captureScreenRecord() }),
             ]),
             .init(zh: "剪贴板", en: "CLIPBOARD", trailing: nil, entries: [
@@ -395,11 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func captureLongShot() {
         panelController.close()
-        CaptureController.shared.captureForLong()
-    }
-
-    @objc private func captureLongShotAuto() {
-        panelController.close()
+        // WP12：微信式自动滚动为主入口；应用不响应注入时引擎自动降手动
         CaptureController.shared.captureForLong(auto: true)
     }
 
