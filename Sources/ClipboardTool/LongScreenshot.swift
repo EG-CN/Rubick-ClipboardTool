@@ -510,6 +510,23 @@ enum StitchEngine {
 
 }
 
+/// 拼接画布几何（WP12.3 双向纯函数，可单测）：positions 带符号（向下正/向上负），
+/// 画布覆盖页坐标 [minPos, maxPos + frameH]，y 按 minPos 平移。
+enum StitchLayout {
+
+    /// 画布总高：maxPos + frameH − minPos（钳到 ≥ frameH）
+    static func totalHeight(positions: [Int], frameH: Int) -> Int {
+        guard !positions.isEmpty else { return frameH }
+        return max((positions.max() ?? 0) + frameH - (positions.min() ?? 0), frameH)
+    }
+
+    /// 帧 i 可见块的 CG 画布 y（bottom-left 原点）：块顶页坐标 = pos + skipTop，
+    /// 距画布顶 = (pos + skipTop) − minPos；向下单向时与旧公式 totalH − pos − skip − drawH 逐值相等。
+    static func canvasY(pos: Int, minPos: Int, totalH: Int, frameH: Int, skipTop: Int, skipBottom: Int) -> Int {
+        totalH - (pos - minPos + skipTop) - (frameH - skipTop - skipBottom)
+    }
+}
+
 
 final class LongScreenshot {
     static let shared = LongScreenshot()
@@ -529,9 +546,13 @@ final class LongScreenshot {
     private let maxFramesManual = 60
     private let maxFramesAuto = 25
     private var stickyHeight = 0
+    /// 吸底区高度（WP12.3：向上方向第 2 帧检测，镜像吸顶）
+    private var stickyBottomHeight = 0
     private var mode: LongShotMode = .manual
-    /// 手动模式：滚动事件累计的页面滚动位置（px，向下为正）
+    /// 手动模式：滚动事件累计的页面滚动位置（px，向下为正 / 向上为负）
     private var manualScrollPx = 0
+    /// ±20000 px 保险钳制（WP12.3 双向）
+    private var clampedManualPx: Int { max(-20000, min(manualScrollPx, 20000)) }
     /// 已采集帧的滚动位置
     private var framePositions: [Int] = []
     private var captureAnchor = 0
@@ -608,15 +629,11 @@ final class LongScreenshot {
         running = true
         mode = requested
         cancelled = false; finishNow = false
-        manualScrollPx = 0; captureAnchor = 0; framePositions = []; stickyHeight = 0
+        manualScrollPx = 0; captureAnchor = 0; framePositions = []; stickyHeight = 0; stickyBottomHeight = 0
         captureScale = screen.backingScaleFactor
         let displayID = CGDirectDisplayID(num.uint32Value)
 
-        machine = LongShotStateMachine()
-        if mode == .auto {
-            // WP12.2 过渡：自动模式默认下滚开局（引擎接线 12.3 收口为控制条选向）
-            _ = mutateMachine { $0.start(.down) }
-        }
+        machine = LongShotStateMachine()   // WP12.3：自动模式开局 idle，等控制条选向
 
         Toast.shared.hide()
         Toast.shared.showLoading("长截图采集中…")
@@ -690,7 +707,7 @@ final class LongScreenshot {
             guard inside else { return }
             let delta = continuous ? Int(-deltaY * self.captureScale) : Int(-deltaY * 16)
             guard delta != 0 else { return }
-            self.manualScrollPx = max(0, self.manualScrollPx + delta)
+            self.manualScrollPx = self.manualScrollPx + delta   // WP12.3 去非负钳制：向上滚为负
         }
         if let port = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap,
                                         options: .listenOnly,
@@ -737,6 +754,28 @@ final class LongScreenshot {
         NSScreen.screens.first { $0.frame.contains(p) }
     }
 
+    /// 注入一行滚轮（WP12.3 方向化）：down = 负增量（内容上移），up = 正增量（内容下移）
+    private static func injectWheel(direction: StitchDirection, step: Int) {
+        let wheel: Int32 = direction == .down ? -Int32(step) : Int32(step)
+        let src = CGEventSource(stateID: .combinedSessionState)
+        if let ev = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1,
+                            wheel1: wheel, wheel2: 0, wheel3: 0) {
+            ev.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// WP12.3 兜底：注入无进展 → 降手动滚轮模式 + Toast 引导（滚轮回调管线原样复用）
+    private func degradeToManual(rect: CGRect, iteration: Int) async {
+        mode = .manual
+        FileTrace.log("iter \(iteration): 注入无进展 → 降级手动模式")
+        await MainActor.run { [weak self] in
+            guard let self else { return }
+            self.installScrollCapture(rect: rect)
+            LongShotHUD.shared.setMode(.manual)
+            Toast.shared.showImportant("该应用不响应程序滚动，已切换手动模式：请自行滚动页面")
+        }
+    }
+
     private func run(rect: CGRect, displayID: CGDirectDisplayID) async -> Outcome {
         guard let screen = NSScreen.screens.first(where: {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map({ CGDirectDisplayID($0.uint32Value) }) == displayID
@@ -746,6 +785,8 @@ final class LongScreenshot {
         var positions: [Int] = []
         var lastOffset: Int?
         var alignFailures = 0
+        var noProgressTicks = 0    // WP12.3 兜底：首帧后连续无进展计数（6 拍降手动）
+        var zeroOffsetRounds = 0   // WP12.3：多帧零偏移试探计数（暂停恢复/注入延迟/真到底）
         var lastHUDUpdate: TimeInterval = 0
         let cap = mode == .auto ? maxFramesAuto : maxFramesManual
         let regionPxH = Int((rect.height * captureScale).rounded())
@@ -757,10 +798,10 @@ final class LongScreenshot {
             iteration += 1
             if cancelled { FileTrace.log("run: 取消"); return .cancelled }
 
-            // ── 手动模式：位置没推进就不采集（省 GPU；首帧必采）──
+            // ── 手动模式：位置没推进就不采集（省 GPU；首帧必采；WP12.3 双向：位置可负，双向均判推进）──
             if mode == .manual, !frames.isEmpty {
-                let posNow = min(max(manualScrollPx, 0), 20000)
-                if posNow <= captureAnchor + 8 {
+                let posNow = clampedManualPx
+                if abs(posNow - captureAnchor) <= 8 {
                     if finishNow { break }
                     idleLogs += 1
                     if idleLogs % 5 == 1 {
@@ -770,6 +811,18 @@ final class LongScreenshot {
                     lastSeenPx = posNow
                     continue
                 }
+            }
+
+            // ── 自动模式状态闸（WP12.3）：首帧无条件采集（基准帧）；后续帧须 running 态。
+            //    idle/paused/edge 空转等待——换向或继续后自动恢复采集 ──
+            var dir: StitchDirection = .down
+            if mode == .auto, !frames.isEmpty {
+                guard case .running(let d) = machineState() else {
+                    if finishNow { FileTrace.log("run: 完成，共 \(frames.count) 帧"); break }
+                    try? await Task.sleep(nanoseconds: 120_000_000)
+                    continue
+                }
+                dir = d
             }
 
             // ── 采集一帧 ──
@@ -784,16 +837,27 @@ final class LongScreenshot {
                 return .failure("截屏失败（第 \(iteration) 轮）")
             }
 
-            var pos: Int
+            var pos = 0
             if mode == .manual {
-                pos = min(max(manualScrollPx, 0), 20000)
-            } else {
-                pos = frames.isEmpty ? 0 : (positions.last ?? 0) + (lastOffset ?? 0)
-            }
-
-            // ── 对齐（仅自动模式需要；手动模式位置由滚动事件直接度量）──
-            if mode == .auto, let last = frames.last {
-                guard let offset = StitchEngine.scrollOffset(prev: last.sampler, next: sampler, maxSearch: 600, stickyHeight: stickyHeight) else {
+                pos = clampedManualPx
+            } else if let last = frames.last {
+                // ── 对齐（WP12.3 双向：方向由状态机给出；吸顶/吸底按方向取用）──
+                let sticky = dir == .down ? stickyHeight : stickyBottomHeight
+                guard let offset = StitchEngine.scrollOffset(prev: last.sampler, next: sampler, maxSearch: 600,
+                                                             stickyHeight: sticky, direction: dir) else {
+                    if frames.count == 1 {
+                        // WP12.3 兜底：首帧后对齐失败 = 注入大概率未生效；连续 6 拍无进展降手动
+                        noProgressTicks += 1
+                        FileTrace.log("iter \(iteration): 首帧后对齐失败（兜底 \(noProgressTicks)/6）")
+                        if noProgressTicks >= 6 {
+                            await degradeToManual(rect: rect, iteration: iteration)
+                            noProgressTicks = 0
+                            continue
+                        }
+                        Self.injectWheel(direction: dir, step: 12)
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        continue
+                    }
                     alignFailures += 1
                     FileTrace.log("iter \(iteration): 对齐失败（连续 \(alignFailures) 次）")
                     if alignFailures >= 3 { break }
@@ -802,11 +866,34 @@ final class LongScreenshot {
                 }
                 alignFailures = 0
                 if offset == 0 {
-                    FileTrace.log("iter \(iteration): 页面到底")
-                    await MainActor.run { LongShotHUD.shared.setState(.edge(.down)) }
-                    break
+                    if frames.count == 1 {
+                        // WP12.3 兜底：首帧后零偏移同上（应用不响应合成滚轮）
+                        noProgressTicks += 1
+                        FileTrace.log("iter \(iteration): 首帧后零偏移（兜底 \(noProgressTicks)/6）")
+                        if noProgressTicks >= 6 {
+                            await degradeToManual(rect: rect, iteration: iteration)
+                            noProgressTicks = 0
+                            continue
+                        }
+                        Self.injectWheel(direction: dir, step: 12)
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        continue
+                    }
+                    // 多帧零偏移：暂停刚恢复 / 注入延迟 / 真到底——注入试探 3 拍后才判 edge
+                    zeroOffsetRounds += 1
+                    if zeroOffsetRounds >= 3 {
+                        _ = mutateMachine { $0.markEdge(dir) }
+                        FileTrace.log("iter \(iteration): \(dir == .down ? "页面到底" : "页面到顶")")
+                        continue
+                    }
+                    FileTrace.log("iter \(iteration): 零偏移试探 \(zeroOffsetRounds)/3")
+                    Self.injectWheel(direction: dir, step: 12)
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    continue
                 }
+                zeroOffsetRounds = 0
                 lastOffset = offset
+                pos = (positions.last ?? 0) + offset
             }
 
             // ── 吸顶检测（第 2 帧、确认有滚动时）──
@@ -821,19 +908,32 @@ final class LongScreenshot {
                 }
             }
 
+            // ── 吸底检测（WP12.3 镜像：向上方向的第 2 帧）──
+            if frames.count == 1, dir == .up {
+                let f1 = frames[0].sampler
+                var sticky = 0
+                while sticky < min(f1.height, sampler.height, 300),
+                      sampler.rowEquals(sampler.height - 1 - sticky, in: f1, f1.height - 1 - sticky, tolerance: 3) { sticky += 1 }
+                if sticky > 4 {
+                    stickyBottomHeight = sticky
+                    FileTrace.log("吸底区检测：\(sticky) px（拼接时跳过底部）")
+                }
+            }
+
             let advanced = pos - captureAnchor
             frames.append((cropped, sampler))
             positions.append(pos)
             captureAnchor = pos   // 关键：记录已采集位置，否则没滚动也会重复采集
             if frames.count > 1, mode == .auto { frames[frames.count - 2].sampler.data = [] }
 
-            // ── 进度 HUD ──
+            // ── 进度 HUD（WP12.3 双向：总高按 min/max 页坐标差）──
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastHUDUpdate > 0.35 || frames.count == 1 {
                 lastHUDUpdate = now
-                let totalPx = pos + regionPxH
+                let totalPx = (positions.max() ?? pos) + regionPxH - (positions.min() ?? 0)
                 let percent = min(1, Double(frames.count) / Double(cap))
-                let preview = Self.makePreview(frames: frames, positions: positions, stickyHeight: stickyHeight)
+                let preview = Self.makePreview(frames: frames, positions: positions,
+                                               stickyTop: stickyHeight, stickyBottom: stickyBottomHeight)
                 await MainActor.run {
                     LongShotHUD.shared.update(frames: frames.count, totalPx: totalPx, percent: percent, preview: preview)
                     Toast.shared.update("长截图采集中 \(Int(percent * 100))%")
@@ -842,14 +942,10 @@ final class LongScreenshot {
 
             if finishNow { FileTrace.log("run: 完成，共 \(frames.count) 帧"); break }
 
-            // ── 自动模式注入滚动；手动模式等用户 ──
-            if mode == .auto {
-                let step = lastOffset.map { min(24, max(10, $0 / 8)) } ?? 12
-                let src = CGEventSource(stateID: .combinedSessionState)
-                if let ev = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1,
-                                    wheel1: -Int32(step), wheel2: 0, wheel3: 0) {
-                    ev.post(tap: .cghidEventTap)
-                }
+            // ── 自动模式注入滚动（WP12.3 方向化；running 态才注入）；手动模式等用户 ──
+            if mode == .auto, case .running = machineState() {
+                let step = lastOffset.map { min(24, max(10, abs($0) / 8)) } ?? 12
+                Self.injectWheel(direction: dir, step: step)
                 lastOffset = nil   // 注入后由匹配器重新度量
             }
             // 快速滚动（重叠余量不足）时缩短节拍，避免拼接出空洞
@@ -861,9 +957,10 @@ final class LongScreenshot {
         guard let first = frames.first else { return .failure("未采集到帧") }
         let pw = first.image.width
         let ph = first.image.height
-        let top = positions.first ?? 0
-        let bottom = (positions.last ?? 0) + ph
-        let totalH = max(bottom - top, ph)
+        // WP12.3 双向：画布覆盖页坐标 [minPos, maxPos + ph]（positions 可负），y 按 minPos 平移
+        let minPos = positions.min() ?? 0
+        let maxPos = positions.max() ?? 0
+        let totalH = StitchLayout.totalHeight(positions: positions, frameH: ph)
         guard frames.count > 1 || (mode == .auto) else {
             let scale = CGFloat(pw) / max(rect.width, 1)
             return .success(NSImage(cgImage: first.image,
@@ -878,26 +975,30 @@ final class LongScreenshot {
         }
         ctx.interpolationQuality = .none
         for (i, f) in frames.enumerated() {
-            let pos = positions[i]
-            let skip = i == 0 ? 0 : min(stickyHeight, ph - 8)
-            let drawH = ph - skip
+            // WP12.3 吸顶/吸底 provider 规则：画布顶行由最上帧（pos=minPos）提供、底行由最下帧（pos=maxPos）提供，
+            // 其余帧跳过各自的吸顶/吸底行（down 单向时与旧行为逐值等价）
+            let skTop = positions[i] == minPos ? 0 : min(stickyHeight, ph - 8)
+            let skBottom = positions[i] == maxPos ? 0 : min(stickyBottomHeight, ph - 8)
+            let drawH = ph - skTop - skBottom
             guard drawH > 0,
-                  let sub = f.image.cropping(to: CGRect(x: 0, y: skip, width: pw, height: drawH)) else { continue }
-            // 帧 i 的内容顶 = pos + skip（吸顶行只保留首帧的）
-            ctx.draw(sub, in: CGRect(x: 0, y: CGFloat(totalH - pos - skip - drawH),
-                                     width: CGFloat(pw), height: CGFloat(drawH)))
+                  let sub = f.image.cropping(to: CGRect(x: 0, y: skTop, width: pw, height: drawH)) else { continue }
+            let y = CGFloat(StitchLayout.canvasY(pos: positions[i], minPos: minPos, totalH: totalH,
+                                                 frameH: ph, skipTop: skTop, skipBottom: skBottom))
+            ctx.draw(sub, in: CGRect(x: 0, y: y, width: CGFloat(pw), height: CGFloat(drawH)))
         }
         guard let out = ctx.makeImage() else { return .failure("拼接输出失败") }
         let scale = CGFloat(pw) / max(rect.width, 1)
         return .success(NSImage(cgImage: out, size: CGSize(width: CGFloat(pw) / scale, height: CGFloat(totalH) / scale)))
     }
 
-    /// 拼接进度预览：把已采集帧按各自滚动位置缩到 160pt 宽画布
-    private static func makePreview(frames: [(image: CGImage, sampler: StitchEngine.Sampler)], positions: [Int], stickyHeight: Int, width: Int = 160) -> CGImage? {
-        guard let first = frames.first, let lastPos = positions.last else { return nil }
+    /// 拼接进度预览：把已采集帧按各自滚动位置缩到 160pt 宽画布（WP12.3 双向：minPos 平移，可单测）
+    static func makePreview(frames: [(image: CGImage, sampler: StitchEngine.Sampler)], positions: [Int],
+                            stickyTop: Int, stickyBottom: Int, width: Int = 160) -> CGImage? {
+        guard let first = frames.first, !positions.isEmpty else { return nil }
         let scale = Double(width) / Double(max(first.image.width, 1))
         let frameH = Double(first.image.height)
-        let totalH = Double(lastPos) + frameH
+        let minPos = Double(positions.min() ?? 0)
+        let totalH = Double(StitchLayout.totalHeight(positions: positions, frameH: first.image.height))
         let outH = Int(max(1, totalH * scale))
         guard let ctx = CGContext(data: nil, width: width, height: outH,
                                   bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -905,10 +1006,9 @@ final class LongScreenshot {
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.interpolationQuality = .low
         for (i, f) in frames.enumerated() {
-            let skip = i == 0 ? 0 : stickyHeight
-            // 底上坐标：内容顶距画布顶 = pos + skip → 底边 y = totalH - pos - skip - frameH（与正片拼接同向）
-            let contentTop = totalH - Double(positions[i] + skip)
-            let y = (contentTop - frameH) * scale
+            let skTop = positions[i] == (positions.min() ?? 0) ? 0 : min(stickyTop, first.image.height - 8)
+            // 底上坐标：块顶距画布顶 = (pos_i + skTop) − minPos（与正片拼接同向）
+            let y = (totalH - (Double(positions[i]) - minPos + Double(skTop)) - frameH) * scale
             ctx.draw(f.image, in: CGRect(x: 0, y: y, width: Double(width), height: frameH * scale))
         }
         return ctx.makeImage()
