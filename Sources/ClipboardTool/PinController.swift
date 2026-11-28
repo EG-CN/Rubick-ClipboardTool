@@ -22,13 +22,12 @@ final class PinController {
         })
         interactionMonitors.append(NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let m = NSEvent.mouseLocation
-            // ⎋ 关贴图（WP8）：光标下优先，无悬停关最上层；多贴图逐个 ⎋。
+            // ⎋ 关贴图（WP8.2）：仅光标下贴图响应；无悬停时不动作（全局监听无法消费
+            // 事件，放行给系统——其他 App 的对话框正常关闭，不受贴图影响）。
             // 贴图是非激活面板从不持有键盘焦点，⎋ 只能走全局监听（与 ⌘C 同路）。
             if event.keyCode == 53 {
-                if let self, !self.pins.isEmpty {
-                    let hovered = self.pins.last(where: { $0.isVisible && $0.frame.contains(m) })
-                    let target = hovered ?? self.pins.last(where: { $0.isVisible })
-                    if let target { self.close(target) }
+                if let self, let hovered = self.pins.last(where: { $0.isVisible && $0.frame.contains(m) }) {
+                    self.close(hovered)
                 }
                 return
             }
