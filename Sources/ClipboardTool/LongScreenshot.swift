@@ -206,7 +206,10 @@ final class LongShotControlBarView: NSView {
 
     private var buttons: [BarButton] {
         if mode == .manual {
-            return [BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true),
+            // 手动滚轮为主（用户裁决 2026-11-29）；方向按钮 = 切自动注入
+            return [BarButton(action: .direction(.up), label: "▲ 自动上滚", enabled: true, featured: false),
+                    BarButton(action: .direction(.down), label: "▼ 自动下滚", enabled: true, featured: false),
+                    BarButton(action: .finish, label: "✓ 完成 ⏎", enabled: true, featured: true),
                     BarButton(action: .cancel, label: "✕ Esc", enabled: true, featured: false)]
         }
         switch state {
@@ -241,7 +244,10 @@ final class LongShotControlBarView: NSView {
     }
 
     private var statusText: String {
-        if mode == .manual { return "手动滚动中 · 已拼 \(stitchedCount) 屏" }
+        if mode == .manual {
+            return stitchedCount == 0 ? "滚动滚轮开始拼接 · 或点方向自动滚动"
+                                      : "滚动滚轮拼接中 · 已拼 \(stitchedCount) 屏"
+        }
         switch state {
         case .idle: return "选择滚动方向开始拼接"
         case .running: return "自动滚动中 · 已拼 \(stitchedCount) 屏"
@@ -588,6 +594,12 @@ final class LongScreenshot {
     private func handleBarAction(_ action: LongShotBarAction) {
         switch action {
         case .direction(let d):
+            // 手动态点方向 = 切自动注入（引擎随 mode 分支；滚轮管线随降级链路回装）
+            if mode == .manual {
+                mode = .auto
+                LongShotHUD.shared.setMode(.auto)
+                FileTrace.log("控制条：手动 → 自动，方向 \(d == .down ? "下" : "上")")
+            }
             if mutateMachine({ $0.start(d) }) {
                 FileTrace.log("控制条：启动方向 \(d == .down ? "下" : "上")")
             }
@@ -764,12 +776,16 @@ final class LongScreenshot {
         NSScreen.screens.first { $0.frame.contains(p) }
     }
 
-    /// 注入一行滚轮（WP12.3 方向化）：down = 负增量（内容上移），up = 正增量（内容下移）
-    private static func injectWheel(direction: StitchDirection, step: Int) {
+    /// 注入一行滚轮（WP12.3 方向化）：down = 负增量（内容上移），up = 正增量（内容下移）。
+    /// at：CG 全局坐标（主屏左上原点）——滚轮事件路由给光标所在窗口，光标若停在控制条上
+    /// 注入就会打到错误目标（2026-11-29 实测根因），故锚定到选区中心。
+    private static func injectWheel(direction: StitchDirection, step: Int, at point: CGPoint) {
         let wheel: Int32 = direction == .down ? -Int32(step) : Int32(step)
         let src = CGEventSource(stateID: .combinedSessionState)
         if let ev = CGEvent(scrollWheelEvent2Source: src, units: .line, wheelCount: 1,
                             wheel1: wheel, wheel2: 0, wheel3: 0) {
+            ev.location = point
+            CGWarpMouseCursorPosition(point)
             ev.post(tap: .cghidEventTap)
         }
     }
@@ -800,6 +816,9 @@ final class LongScreenshot {
         var lastHUDUpdate: TimeInterval = 0
         let cap = mode == .auto ? maxFramesAuto : maxFramesManual
         let regionPxH = Int((rect.height * captureScale).rounded())
+        // 注入锚点：选区中心（AppKit 左下原点 → CG 主屏左上原点），保证滚轮事件命中目标窗口
+        let injectPoint = CGPoint(x: rect.midX,
+                                  y: (NSScreen.screens.first?.frame.maxY ?? 0) - rect.midY)
 
         var iteration = 0
         var lastSeenPx = -1
@@ -864,7 +883,7 @@ final class LongScreenshot {
                             noProgressTicks = 0
                             continue
                         }
-                        Self.injectWheel(direction: dir, step: 12)
+                        Self.injectWheel(direction: dir, step: 12, at: injectPoint)
                         try? await Task.sleep(nanoseconds: 450_000_000)
                         continue
                     }
@@ -885,7 +904,7 @@ final class LongScreenshot {
                             noProgressTicks = 0
                             continue
                         }
-                        Self.injectWheel(direction: dir, step: 12)
+                        Self.injectWheel(direction: dir, step: 12, at: injectPoint)
                         try? await Task.sleep(nanoseconds: 450_000_000)
                         continue
                     }
@@ -897,7 +916,7 @@ final class LongScreenshot {
                         continue
                     }
                     FileTrace.log("iter \(iteration): 零偏移试探 \(zeroOffsetRounds)/3")
-                    Self.injectWheel(direction: dir, step: 12)
+                    Self.injectWheel(direction: dir, step: 12, at: injectPoint)
                     try? await Task.sleep(nanoseconds: 450_000_000)
                     continue
                 }
@@ -955,7 +974,7 @@ final class LongScreenshot {
             // ── 自动模式注入滚动（WP12.3 方向化；running 态才注入）；手动模式等用户 ──
             if mode == .auto, case .running = machineState() {
                 let step = lastOffset.map { min(24, max(10, abs($0) / 8)) } ?? 12
-                Self.injectWheel(direction: dir, step: step)
+                Self.injectWheel(direction: dir, step: step, at: injectPoint)
                 lastOffset = nil   // 注入后由匹配器重新度量
             }
             // 快速滚动（重叠余量不足）时缩短节拍，避免拼接出空洞

@@ -207,7 +207,7 @@ func actionLabel(_ action: HotkeyManager.Action) -> String {
     case .dragTranslate: return "划图翻译（选区识别+翻译）"
     case .pinClipboard: return "钉剪贴板贴图（Snipaste F3 式）"
     case .dragOCR: return "划图取字（选区识别→复制）"
-    case .longScreenshot: return "长截图（自动滚动拼接 · ⌘⇧L）"
+    case .longScreenshot: return "长截图（滚动拼接 · ⌘⇧L）"
     case .screenRecord: return "录屏（区域录制 · 导出 GIF/MP4）"
     case .delayedScreenshot: return "延时截图（倒计时后框选）"
     }
@@ -1294,9 +1294,9 @@ struct SettingsView: View {
                                 .frame(width: 220)
 
                         }
-                        Toggle("长截图（自动滚动拼接）", isOn: $longShot)
+                        Toggle("长截图（滚动拼接）", isOn: $longShot)
                             .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        Text("⌘⇧L 或状态菜单触发；框选后在控制条上选滚动方向。")
+                        Text("⌘⇧L 触发；框选后滚动滚轮拼接，控制条方向按钮可切换自动滚动。")
                             .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                         HStack {
                             Text("贴图默认大小").font(.system(size: 14))

@@ -131,11 +131,11 @@ final class CaptureController {
         beginCapture()
     }
 
-    private var pendingLongMode: LongShotMode = .auto
+    private var pendingLongMode: LongShotMode = .manual
 
-    /// 长截图（WP12 微信式）：框选区域 → 控制条选方向 → 程序注入滚动拼接；
-    /// 应用不响应程序滚动时自动降手动模式（见 LongScreenshot.degradeToManual）。
-    func captureForLong(auto: Bool = true) {
+    /// 长截图：框选区域 → 默认滚轮手动拼接（用户裁决 2026-11-29：滚轮驱动为主）；
+    /// 控制条方向按钮可切自动注入；注入不响应时引擎自动降手动。
+    func captureForLong(auto: Bool = false) {
         FileTrace.log("captureForLong triggered auto=\(auto)")
         if RecordingController.shared.isRecording {
             FileTrace.log("blocked: 录屏进行中")
@@ -379,7 +379,7 @@ final class CaptureController {
                 : (pendingPurpose == .ocr
                    ? "拖选要取字的区域 · 识别后直接复制 · ⎋ 取消"
                    : (pendingPurpose == .long
-                      ? "框选长截图区域 · 松手即自动滚动采集 · ⎋ 取消"
+                      ? "框选长截图区域 · 松手后滚动滚轮拼接 · ⎋ 取消"
                       : (pendingPurpose == .record
                          ? "框选录屏区域 · 松手即开始录制 · ⎋ 取消"
                          : "拖拽框选 · 单击窗口直截 · ⌥ 禁吸附 · ⎋ 取消"))),
