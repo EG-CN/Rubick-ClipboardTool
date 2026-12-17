@@ -7,7 +7,7 @@ import CoreImage
 
 struct Annotation: Identifiable, Equatable {
     enum Tool: String, CaseIterable {
-        case rect, ellipse, arrow, pen, text, step, mosaic, highlight
+        case rect, ellipse, arrow, pen, text, step, mosaic, highlight, smudge
 
         var symbol: String {
             switch self {
@@ -19,6 +19,7 @@ struct Annotation: Identifiable, Equatable {
             case .step: return "number.circle"
             case .mosaic: return "square.grid.3x3"
             case .highlight: return "highlighter"
+            case .smudge: return "paintbrush.pointed"
             }
         }
         var label: String {
@@ -31,6 +32,7 @@ struct Annotation: Identifiable, Equatable {
             case .step: return "序号"
             case .mosaic: return "马赛克"
             case .highlight: return "高亮"
+            case .smudge: return "涂抹打码"
             }
         }
     }
@@ -51,6 +53,15 @@ struct Annotation: Identifiable, Equatable {
     var endPoint: CGPoint = .zero     // 箭头终点（归一化）
     var fontSize: CGFloat = 16        // 文字工具字号（显示点）
     var displaySize: CGSize = .zero   // 创建时图片显示尺寸（用于展平缩放）
+}
+
+/// 标注工具与快捷键动作的单源映射（旧卡片编辑器 + 原地编辑器共用）。
+enum AnnotationToolBindings {
+    static let all: [(action: AnnotateKeyConfig.Action, tool: Annotation.Tool)] = [
+        (.toolRect, .rect), (.toolEllipse, .ellipse), (.toolArrow, .arrow),
+        (.toolPen, .pen), (.toolText, .text), (.toolMosaic, .mosaic),
+        (.toolHighlight, .highlight), (.toolSmudge, .smudge)
+    ]
 }
 
 // MARK: - 编辑器共享状态（供视图绑定 + 控制器快捷键驱动）
@@ -157,6 +168,19 @@ final class AnnotateModel: ObservableObject {
                         return a
                     }
                 } else if a.points.count == 1, hypot(p.x - a.points[0].x, p.y - a.points[0].y) < 0.012 {
+                    return a
+                }
+            case .smudge:
+                let size = a.displaySize
+                guard size.width > 0, size.height > 0 else { break }
+                let point = CGPoint(x: p.x * size.width, y: p.y * size.height)
+                let pts = a.points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+                let radius = max(a.lineWidth * 2, 2)
+                if pts.count > 1 {
+                    for k in 0..<(pts.count - 1) where Self.distToSegment(point, pts[k], pts[k + 1]) <= radius {
+                        return a
+                    }
+                } else if let first = pts.first, hypot(point.x - first.x, point.y - first.y) <= radius {
                     return a
                 }
             default:
@@ -341,6 +365,8 @@ final class AnnotationController {
     private var completion: ((NSImage) -> Void)?
     private var model: AnnotateModel?
     private var currentImage: NSImage?
+    /// 本次编辑是否套用截图美化（给已美化贴图原位标注时不重复加壳）
+    private var allowBeautify = true
 
     /// 标注内容色板：用户画在截图上的笔画颜色（红/黄/白/黑为标注内容色，非 UI 主题色）——
     /// 设计裁决 WP5：保留字面值，不入 RubickTheme/白名单豁免。
@@ -355,9 +381,10 @@ final class AnnotationController {
     private init() {}
 
     /// at：截图选区（AppKit 全局坐标，左下原点）——编辑器原地弹出；nil 时贴鼠标
-    func show(image: NSImage, at rect: CGRect? = nil, completion: @escaping (NSImage) -> Void) {
+    func show(image: NSImage, at rect: CGRect? = nil, beautify: Bool = true, completion: @escaping (NSImage) -> Void) {
         self.completion = completion
         self.currentImage = image
+        self.allowBeautify = beautify
         let m = AnnotateModel()
         model = m
 
@@ -381,13 +408,7 @@ final class AnnotationController {
             image: image,
             displaySize: CGSize(width: dispW, height: dispH),
             model: m,
-            onMove: { [weak self] delta in
-                guard let self = self, let w = self.window else { return }
-                var f = w.frame
-                f.origin.x += delta.x
-                f.origin.y -= delta.y   // 视图坐标 y 向下 → 窗口坐标 y 向上
-                w.setFrameOrigin(f.origin)
-            },
+            allowBeautify: beautify,
             onMoveTo: { [weak self] x, y in
                 self?.window?.setFrameOrigin(NSPoint(x: x, y: y))
             },
@@ -462,7 +483,6 @@ final class AnnotationController {
                 return nil
             }
             if ak.matches(.confirm, event: event) { self.confirm(); return nil }
-            if ak.matches(.confirm, event: event) { self.confirm(); return nil }
             // ⌫/Delete 删除当前选中（交互规范铁律 4；含前向删除 117）
             if event.keyCode == 51 || event.keyCode == 117, model.selectedID != nil {
                 model.deleteSelected()
@@ -492,12 +512,7 @@ final class AnnotationController {
                 model.translateSideSelection()
                 return nil
             }
-            let toolMap: [(AnnotateKeyConfig.Action, Annotation.Tool)] = [
-                (.toolRect, .rect), (.toolEllipse, .ellipse), (.toolArrow, .arrow),
-                (.toolPen, .pen), (.toolText, .text),
-                (.toolMosaic, .mosaic), (.toolHighlight, .highlight)
-            ]
-            for (action, tool) in toolMap where ak.matches(action, event: event) {
+            for (action, tool) in AnnotationToolBindings.all where ak.matches(action, event: event) {
                 model.tool = tool
                 return nil
             }
@@ -530,12 +545,7 @@ final class AnnotationController {
             return
         }
         if ak.matches(.translate, event: event) { model.translateSideSelection(); return }
-        let toolMap: [(AnnotateKeyConfig.Action, Annotation.Tool)] = [
-            (.toolRect, .rect), (.toolEllipse, .ellipse), (.toolArrow, .arrow),
-            (.toolPen, .pen), (.toolText, .text),
-            (.toolMosaic, .mosaic), (.toolHighlight, .highlight)
-        ]
-        for (action, tool) in toolMap where ak.matches(action, event: event) {
+        for (action, tool) in AnnotationToolBindings.all where ak.matches(action, event: event) {
             model.tool = tool
             return
         }
@@ -591,7 +601,8 @@ final class AnnotationController {
     private func confirm() {
         guard let m = model, let img = currentImage else { return }
         m.commitText()
-        let out = Self.flatten(image: img, annotations: m.annotations) ?? img
+        let flat = Self.flatten(image: img, annotations: m.annotations) ?? img
+        let out = allowBeautify ? BeautifyRenderer.render(flat, options: BeautifySettings.shared.options) : flat
         finish(out)
     }
 
@@ -686,6 +697,16 @@ final class AnnotationController {
             }
             ctx.addPath(path)
             ctx.strokePath()
+        case .smudge:
+            let path = smudgePath(points: a.points, imageSize: imageSize,
+                                  radius: smudgeRadius(for: a, imageSize: imageSize))
+            guard !path.isEmpty else { break }
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            drawMosaic(path.boundingBoxOfPath, imageSize: imageSize, baseCG: baseCG,
+                       blockSize: max(a.blockSize, 8), blur: false)
+            ctx.restoreGState()
         case .text:
             let font = NSFont.systemFont(ofSize: max(a.fontSize * scale, 10), weight: .semibold)
             let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
@@ -751,6 +772,22 @@ final class AnnotationController {
         ctx.restoreGState()
     }
 
+    /// 涂抹打码半径（显示点 → 图像坐标点；与预览共用，保证导出一致）
+    static func smudgeRadius(for a: Annotation, imageSize: CGSize) -> CGFloat {
+        max(a.lineWidth * (imageSize.width / max(a.displaySize.width, 1)) * 2, 2)
+    }
+
+    /// 涂抹轨迹的圆形并集（图像坐标，左下原点）
+    static func smudgePath(points: [CGPoint], imageSize: CGSize, radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        for p in points {
+            path.addEllipse(in: CGRect(x: p.x * imageSize.width - radius,
+                                       y: (1 - p.y) * imageSize.height - radius,
+                                       width: radius * 2, height: radius * 2))
+        }
+        return path
+    }
+
     /// 共享 CI 上下文（每次新建会在多块马赛克时反复分配，卡顿+内存峰值）
     private static let sharedCIContext = CIContext()
 
@@ -787,7 +824,7 @@ struct AnnotateEditorView: View {
     let image: NSImage
     let displaySize: CGSize      // 图片显示尺寸
     @ObservedObject var model: AnnotateModel
-    let onMove: (CGPoint) -> Void
+    let allowBeautify: Bool
     let onMoveTo: (CGFloat, CGFloat) -> Void
     let onConfirm: (NSImage) -> Void
     let onCancel: () -> Void
@@ -805,6 +842,8 @@ struct AnnotateEditorView: View {
     @State private var dragMoveStart: CGPoint?
     @State private var dragMoveLast: CGPoint?
     @State private var moveCheckpointed = false
+    @State private var showBeautify = false
+    @State private var beautifySource: NSImage?
     @FocusState private var textFocused: Bool
 
     @ObservedObject private var keys = AnnotateKeyConfig.shared
@@ -838,8 +877,8 @@ struct AnnotateEditorView: View {
                                    with: .color(accent.opacity(0.7)),
                                    style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     }
-                    if model.tool == .pen && penPath.count > 1 {
-                        var a = Annotation(tool: .pen)
+                    if (model.tool == .pen || model.tool == .smudge) && penPath.count > 1 {
+                        var a = Annotation(tool: model.tool == .smudge ? .smudge : .pen)
                         a.points = penPath
                         a.colorIndex = model.colorIndex
                         a.lineWidth = model.lineWidth
@@ -930,7 +969,7 @@ struct AnnotateEditorView: View {
                         model.commitText()
                         dragStart = dragStart ?? p
                         dragCurrent = clamp(v.location)
-                        if model.tool == .pen {
+                        if model.tool == .pen || model.tool == .smudge {
                             let n = normalize(clamp(v.location))
                             if let last = penPath.last {
                                 if hypot(n.x - last.x, n.y - last.y) > 0.002 { penPath.append(n) }
@@ -997,18 +1036,18 @@ struct AnnotateEditorView: View {
                                 end = CGPoint(x: sq.maxX, y: sq.maxY)
                             case .arrow:
                                 end = AnnotationController.snap45(from: start, to: end)
-                            case .pen:
+                            case .pen, .smudge:
                                 penPath = [normalize(start), normalize(end)]
                             default: break
                             }
                         }
                         let normStart = normalize(start)
                         let normEnd = normalize(end)
-                        if tool == .pen {
+                        if tool == .pen || tool == .smudge {
                             var pts = penPath
                             if pts.count < 2 { pts = [normStart, normEnd] }
                             guard pts.count >= 2 else { return }
-                            var a = Annotation(tool: .pen)
+                            var a = Annotation(tool: tool)
                             a.points = pts
                             let xs = pts.map { $0.x }
                             let ys = pts.map { $0.y }
@@ -1053,6 +1092,9 @@ struct AnnotateEditorView: View {
             NSCursor.crosshair.set()
         }
         .onDisappear { NSCursor.arrow.set() }
+        .popover(isPresented: $showBeautify) {
+            if let src = beautifySource { BeautifyPopover(sourceImage: src) }
+        }
     }
 
     /// 顶部拖动条：按住拖动移动卡片
@@ -1094,7 +1136,11 @@ struct AnnotateEditorView: View {
                        y: a.rect.minY * imageRect.height,
                        width: a.rect.width * imageRect.width,
                        height: a.rect.height * imageRect.height)
-        if a.rect.width < 2 || a.rect.height < 2 {
+        if a.tool == .smudge {
+            let scale = a.displaySize.width > 0 ? imageRect.width / a.displaySize.width : 1
+            let rad = max(a.lineWidth * scale * 2, 4)
+            r = r.insetBy(dx: -rad, dy: -rad)
+        } else if a.rect.width < 2 || a.rect.height < 2 {
             if a.tool == .text {
                 let size = textSize(a.text, fontSize: a.fontSize)
                 r = CGRect(x: r.minX, y: r.minY - size.height, width: size.width, height: size.height)
@@ -1142,7 +1188,8 @@ struct AnnotateEditorView: View {
     }
 
     private func inProgress() -> Annotation? {
-        guard let tool = model.tool, let start = dragStart else { return nil }
+        guard let tool = model.tool, let start = dragStart,
+              tool != .pen, tool != .smudge else { return nil }
         var end = dragCurrent ?? start
         if NSEvent.modifierFlags.contains(.shift) {
             switch tool {
@@ -1223,6 +1270,25 @@ struct AnnotateEditorView: View {
             }
             ctx.stroke(p, with: .color(color),
                        style: StrokeStyle(lineWidth: a.lineWidth, lineCap: .round, lineJoin: .round))
+        case .smudge:
+            let radius = AnnotationController.smudgeRadius(for: a, imageSize: imageRect.size)
+            var clip = Path()
+            for pt in a.points {
+                clip.addEllipse(in: CGRect(x: pt.x * imageRect.width - radius,
+                                           y: pt.y * imageRect.height - radius,
+                                           width: radius * 2, height: radius * 2))
+            }
+            let box = clip.boundingRect.insetBy(dx: -1, dy: -1)
+            // 导出以图像点计 blockSize；预览坐标是缩放后的显示点，需按显示比例换算。
+            let previewBlock = max(a.blockSize * imageRect.width / max(image.size.width, 1), 1)
+            guard !clip.isEmpty, let tiny = mosaicTiny(for: box, blockSize: previewBlock) else {
+                ctx.fill(clip, with: .color(.gray.opacity(0.45)))
+                break
+            }
+            ctx.drawLayer { layer in
+                layer.clip(to: clip)
+                layer.draw(Image(nsImage: tiny).interpolation(.none), in: box)
+            }
         case .text:
             ctx.draw(Text(a.text).font(.system(size: a.fontSize, weight: .semibold)).foregroundStyle(color),
                      at: CGPoint(x: r.minX, y: r.minY), anchor: .bottomLeading)
@@ -1305,6 +1371,13 @@ struct AnnotateEditorView: View {
                 pillAction("arrow.uturn.forward", tag: "redo", help: "重做 \(keyDisplay(.redo))", enabled: !model.redoStack.isEmpty) {
                     model.redo()
                 }
+                if allowBeautify {
+                    pillAction("wand.and.stars", tag: "beautify", help: "截图美化（圆角/阴影/背景）") {
+                        model.commitText()
+                        beautifySource = AnnotationController.flatten(image: image, annotations: model.annotations) ?? image
+                        showBeautify = true
+                    }
+                }
                 divider
                 // 取消：灰块 ×；确认：祖母绿块 ✓（Redesign 稿 SECTION 5）
                 Button {
@@ -1322,7 +1395,8 @@ struct AnnotateEditorView: View {
                 }
                 Button {
                     model.commitText()
-                    onConfirm(AnnotationController.flatten(image: image, annotations: model.annotations) ?? image)
+                    let flat = AnnotationController.flatten(image: image, annotations: model.annotations) ?? image
+                    onConfirm(allowBeautify ? BeautifyRenderer.render(flat, options: BeautifySettings.shared.options) : flat)
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .bold))
@@ -1428,6 +1502,7 @@ struct AnnotateEditorView: View {
                 // 只作用于最后一条标注且它须是矩形：避免切回矩形工具时改到很早之前的旧标注
                 if let idx = model.annotations.lastIndex(where: { $0.tool == .rect }),
                    idx == model.annotations.count - 1 {
+                    model.checkpoint()
                     var a = model.annotations[idx]
                     a.cornerRadius = newValue
                     model.annotations[idx] = a
@@ -1470,7 +1545,7 @@ struct AnnotateEditorView: View {
             }
             .pickerStyle(.segmented)
             .frame(width: 110)
-        case .pen:
+        case .pen, .smudge:
             Text("拖拽绘制 · Shift 直线")
                 .font(.system(size: 10))
                 .foregroundStyle(.white.opacity(0.45))
@@ -1493,7 +1568,7 @@ struct AnnotateEditorView: View {
 
     /// 工具栏可见工具（序号已按用户决策移除；旧截图里的序号标注仍可渲染）
     private var visibleTools: [Annotation.Tool] {
-        [.rect, .ellipse, .arrow, .pen, .text, .mosaic, .highlight]
+        [.rect, .ellipse, .arrow, .pen, .text, .mosaic, .highlight, .smudge]
     }
 
     private func toolButton(_ t: Annotation.Tool) -> some View {
@@ -1560,7 +1635,7 @@ struct AnnotateEditorView: View {
         let map: [Annotation.Tool: AnnotateKeyConfig.Action] = [
             .rect: .toolRect, .ellipse: .toolEllipse, .arrow: .toolArrow,
             .pen: .toolPen, .text: .toolText,
-            .mosaic: .toolMosaic, .highlight: .toolHighlight
+            .mosaic: .toolMosaic, .highlight: .toolHighlight, .smudge: .toolSmudge
         ]
         guard let a = map[t] else { return nil }
         return keys.keys[a]?.display
@@ -1583,7 +1658,7 @@ struct AnnotateEditorView: View {
     }
 
     /// 马赛克预览：把区域压成 14×14 小图再放大 → 像素块效果（实时、廉价）
-    private func mosaicTiny(for rect: CGRect) -> NSImage? {
+    private func mosaicTiny(for rect: CGRect, blockSize: CGFloat? = nil) -> NSImage? {
         guard rect.width > 2, rect.height > 2 else { return nil }
         let sx = displaySize.width / max(image.size.width, 1)
         let sy = displaySize.height / max(image.size.height, 1)
@@ -1594,8 +1669,8 @@ struct AnnotateEditorView: View {
         let from = CGRect(x: srcTop.minX,
                           y: image.size.height - srcTop.maxY,
                           width: srcTop.width, height: srcTop.height)
-        let cols = max(Int(rect.width / 22), 5)
-        let rows = max(Int(rect.height / 22), 5)
+        let cols = blockSize.map { max(Int(rect.width / max($0, 1)), 1) } ?? max(Int(rect.width / 22), 5)
+        let rows = blockSize.map { max(Int(rect.height / max($0, 1)), 1) } ?? max(Int(rect.height / 22), 5)
         let out = NSImage(size: NSSize(width: cols, height: rows))
         out.lockFocus()
         image.draw(in: NSRect(x: 0, y: 0, width: cols, height: rows),

@@ -7,7 +7,7 @@ import Carbon.HIToolbox
 final class AnnotateKeyConfig: ObservableObject {
     enum Action: String, CaseIterable {
         case confirm, cancel, undo, redo
-        case toolRect, toolEllipse, toolArrow, toolPen, toolText, toolMosaic, toolHighlight
+        case toolRect, toolEllipse, toolArrow, toolPen, toolText, toolMosaic, toolHighlight, toolSmudge
         case ocr, translate
     }
 
@@ -20,6 +20,22 @@ final class AnnotateKeyConfig: ObservableObject {
     static let shared = AnnotateKeyConfig()
 
     @Published var keys: [Action: Key] = [:]
+    private static let defaults: [Action: Key] = [
+        .confirm: Key(keyCode: UInt16(kVK_Return), mods: 0, display: "↵"),
+        .cancel: Key(keyCode: UInt16(kVK_Escape), mods: 0, display: "⎋"),
+        .undo: Key(keyCode: UInt16(kVK_ANSI_Z), mods: UInt32(cmdKey), display: "⌘Z"),
+        .redo: Key(keyCode: UInt16(kVK_ANSI_Z), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧Z"),
+        .toolRect: Key(keyCode: UInt16(kVK_ANSI_1), mods: 0, display: "1"),
+        .toolEllipse: Key(keyCode: UInt16(kVK_ANSI_2), mods: 0, display: "2"),
+        .toolArrow: Key(keyCode: UInt16(kVK_ANSI_3), mods: 0, display: "3"),
+        .toolPen: Key(keyCode: UInt16(kVK_ANSI_4), mods: 0, display: "4"),
+        .toolText: Key(keyCode: UInt16(kVK_ANSI_5), mods: 0, display: "5"),
+        .toolMosaic: Key(keyCode: UInt16(kVK_ANSI_6), mods: 0, display: "6"),
+        .toolHighlight: Key(keyCode: UInt16(kVK_ANSI_7), mods: 0, display: "7"),
+        .toolSmudge: Key(keyCode: UInt16(kVK_ANSI_9), mods: 0, display: "9"),
+        .ocr: Key(keyCode: UInt16(kVK_ANSI_O), mods: 0, display: "O"),
+        .translate: Key(keyCode: UInt16(kVK_ANSI_T), mods: 0, display: "T")
+    ]
 
     init() {
         loadDefaults()
@@ -27,28 +43,14 @@ final class AnnotateKeyConfig: ObservableObject {
 
     private func loadDefaults() {
         let d = UserDefaults.standard
-        keys[.confirm] = read(d, "ak.confirm", UInt16(kVK_Return), 0, "↵")
-        keys[.cancel] = read(d, "ak.cancel", UInt16(kVK_Escape), 0, "⎋")
-        keys[.undo] = read(d, "ak.undo", UInt16(kVK_ANSI_Z), UInt32(cmdKey), "⌘Z")
-        keys[.redo] = read(d, "ak.redo", UInt16(kVK_ANSI_Z), UInt32(cmdKey | shiftKey), "⌘⇧Z")
-        keys[.toolRect] = read(d, "ak.toolRect", UInt16(kVK_ANSI_1), 0, "1")
-        keys[.toolEllipse] = read(d, "ak.toolEllipse", UInt16(kVK_ANSI_2), 0, "2")
-        keys[.toolArrow] = read(d, "ak.toolArrow", UInt16(kVK_ANSI_3), 0, "3")
-        keys[.toolPen] = read(d, "ak.toolPen", UInt16(kVK_ANSI_4), 0, "4")
-        keys[.toolText] = read(d, "ak.toolText", UInt16(kVK_ANSI_5), 0, "5")
-        keys[.toolMosaic] = read(d, "ak.toolMosaic", UInt16(kVK_ANSI_6), 0, "6")
-        keys[.toolHighlight] = read(d, "ak.toolHighlight", UInt16(kVK_ANSI_7), 0, "7")
-        keys[.ocr] = read(d, "ak.ocr", UInt16(kVK_ANSI_O), 0, "O")
-        keys[.translate] = read(d, "ak.translate", UInt16(kVK_ANSI_T), 0, "T")
+        for action in Action.allCases { keys[action] = read(d, prefKey(action), Self.defaults[action]!) }
     }
 
-    private func read(_ d: UserDefaults, _ key: String, _ keyCode: UInt16, _ mods: UInt32, _ display: String) -> Key {
-        guard let dict = d.dictionary(forKey: key) else {
-            return Key(keyCode: keyCode, mods: mods, display: display)
-        }
-        return Key(keyCode: dict["keyCode"] as? UInt16 ?? keyCode,
-                   mods: dict["mods"] as? UInt32 ?? mods,
-                   display: dict["display"] as? String ?? display)
+    private func read(_ d: UserDefaults, _ key: String, _ fallback: Key) -> Key {
+        guard let dict = d.dictionary(forKey: key) else { return fallback }
+        return Key(keyCode: dict["keyCode"] as? UInt16 ?? fallback.keyCode,
+                   mods: dict["mods"] as? UInt32 ?? fallback.mods,
+                   display: dict["display"] as? String ?? fallback.display)
     }
 
     func update(_ action: Action, keyCode: UInt16, mods: UInt32, display: String) {
@@ -62,21 +64,7 @@ final class AnnotateKeyConfig: ObservableObject {
     }
 
     func defaultKey(_ action: Action) -> Key {
-        switch action {
-        case .confirm: return Key(keyCode: UInt16(kVK_Return), mods: 0, display: "↵")
-        case .cancel: return Key(keyCode: UInt16(kVK_Escape), mods: 0, display: "⎋")
-        case .undo: return Key(keyCode: UInt16(kVK_ANSI_Z), mods: UInt32(cmdKey), display: "⌘Z")
-        case .redo: return Key(keyCode: UInt16(kVK_ANSI_Z), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧Z")
-        case .toolRect: return Key(keyCode: UInt16(kVK_ANSI_1), mods: 0, display: "1")
-        case .toolEllipse: return Key(keyCode: UInt16(kVK_ANSI_2), mods: 0, display: "2")
-        case .toolArrow: return Key(keyCode: UInt16(kVK_ANSI_3), mods: 0, display: "3")
-        case .toolPen: return Key(keyCode: UInt16(kVK_ANSI_4), mods: 0, display: "4")
-        case .toolText: return Key(keyCode: UInt16(kVK_ANSI_5), mods: 0, display: "5")
-        case .toolMosaic: return Key(keyCode: UInt16(kVK_ANSI_6), mods: 0, display: "6")
-        case .toolHighlight: return Key(keyCode: UInt16(kVK_ANSI_7), mods: 0, display: "7")
-        case .ocr: return Key(keyCode: UInt16(kVK_ANSI_O), mods: 0, display: "O")
-        case .translate: return Key(keyCode: UInt16(kVK_ANSI_T), mods: 0, display: "T")
-        }
+        Self.defaults[action]!
     }
 
     private func prefKey(_ a: Action) -> String {
@@ -102,6 +90,7 @@ final class AnnotateKeyConfig: ObservableObject {
         case .toolText: return "文字"
         case .toolMosaic: return "马赛克"
         case .toolHighlight: return "高亮"
+        case .toolSmudge: return "涂抹打码"
         case .ocr: return "识别图中文字"
         case .translate: return "翻译选中文字"
         }

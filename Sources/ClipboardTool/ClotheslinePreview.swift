@@ -28,34 +28,22 @@ enum ClotheslinePreview {
         try "# 示例文件\n用于随手夹预览，不含用户内容。".write(to: md, atomically: true, encoding: .utf8)
         try "项目,预算\n设计,1000\n开发,2000".write(to: csv, atomically: true, encoding: .utf8)
         store.addFiles([md.path, csv.path])
-        for expanded in [false, true] {
-            let rect = CGRect(x: 0, y: 0, width: expanded ? 1512 : 96, height: expanded ? 416 : 26)
-            let panel = ClotheslinePanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.isReleasedWhenClosed = false; panel.isOpaque = false; panel.backgroundColor = .clear
-            let view = ClotheslineView(frame: rect, store: store); view.expanded = expanded
-            panel.contentView = view
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else { throw CocoaError(.fileWriteUnknown) }
-            view.cacheDisplay(in: rect, to: bitmap)
-            guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
-            try data.write(to: root.appendingPathComponent(expanded ? "clothesline-expanded.png" : "clothesline-collapsed.png"))
-            if expanded {
-                view.updateHover(at: CGPoint(x: 200, y: 80))
-                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-                view.cacheDisplay(in: rect, to: bitmap)
-                if let hover = bitmap.representation(using: .png, properties: [:]) {
-                    try hover.write(to: root.appendingPathComponent("clothesline-hover.png"))
-                }
-            }
-            if expanded {
-                view.updateHover(at: CGPoint(x: 109, y: 54))
-                RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-                view.cacheDisplay(in: rect, to: bitmap)
-                if let hint = bitmap.representation(using: .png, properties: [:]) {
-                    try hint.write(to: root.appendingPathComponent("clothesline-clip-hint.png"))
-                }
-            }
-            panel.close()
+        let rect = CGRect(x: 0, y: 0, width: 1512, height: ClotheslineLayout.trayHeight)
+        let panel = ClotheslinePanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false; panel.isOpaque = false; panel.backgroundColor = .clear
+        let view = ClotheslineView(frame: rect, store: store); view.expanded = true
+        panel.contentView = view
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: rect) else { throw CocoaError(.fileWriteUnknown) }
+        view.cacheDisplay(in: rect, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: root.appendingPathComponent("clothesline-expanded.png"))
+        view.updateHover(at: CGPoint(x: 200, y: 100))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        view.cacheDisplay(in: rect, to: bitmap)
+        if let hover = bitmap.representation(using: .png, properties: [:]) {
+            try hover.write(to: root.appendingPathComponent("clothesline-hover.png"))
         }
+        panel.close()
         store.saveNow()
     }
 }

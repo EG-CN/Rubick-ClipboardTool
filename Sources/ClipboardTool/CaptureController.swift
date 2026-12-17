@@ -11,6 +11,11 @@ final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+/// 非激活覆盖层的第一下鼠标也必须直接交给 SwiftUI 手势，否则会被 AppKit 当成激活点击吞掉
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// 单屏截图素材（AppKit 全局坐标，左下原点）
 struct ScreenShot {
     let frame: CGRect
@@ -71,6 +76,37 @@ enum ImageCompose {
                        from: from, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         let out = NSImage(size: rectInUnion.size)
+        out.addRepresentation(rep)
+        return out
+    }
+
+    /// 多窗口拼接：取所选窗口包围盒，深色背景填缝，再按各自位置叠加窗口画面。
+    /// 图像坐标系与 InlineScreenshotCanvas 一致（左下原点、点单位）。
+    static func stitchWindows(image: NSImage, rects: [CGRect],
+                              background: NSColor = NSColor(calibratedWhite: 0.06, alpha: 1)) -> NSImage? {
+        guard let first = rects.first else { return nil }
+        let union = rects.dropFirst().reduce(first) { $0.union($1) }.intersection(CGRect(origin: .zero, size: image.size)).integral
+        guard union.width >= 1, union.height >= 1 else { return nil }
+        let scale = image.cgImage().map { CGFloat($0.width) / max(image.size.width, 1) } ?? 1
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                         pixelsWide: max(Int((union.width * scale).rounded()), 1),
+                                         pixelsHigh: max(Int((union.height * scale).rounded()), 1),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        rep.size = union.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        background.setFill()
+        NSBezierPath(rect: CGRect(origin: .zero, size: union.size)).fill()
+        for raw in rects {
+            let r = raw.intersection(CGRect(origin: .zero, size: image.size)).integral
+            guard r.width >= 1, r.height >= 1 else { continue }
+            image.draw(in: r.offsetBy(dx: -union.minX, dy: -union.minY),
+                       from: r, operation: .copy, fraction: 1)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let out = NSImage(size: union.size)
         out.addRepresentation(rep)
         return out
     }
@@ -414,7 +450,7 @@ final class CaptureController {
             // 容器占满窗口，union 坐标的 hosting 视图在容器内按屏偏移摆放。
             let container = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
             container.autoresizesSubviews = false
-            let hosting = NSHostingView(rootView: view)
+            let hosting = FirstMouseHostingView(rootView: view)
             hosting.frame = NSRect(x: unionRect.minX - screen.frame.minX,
                                    y: unionRect.minY - screen.frame.minY,
                                    width: unionRect.width, height: unionRect.height)

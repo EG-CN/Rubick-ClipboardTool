@@ -322,7 +322,8 @@ final class HistoryPanelController: NSObject, NSWindowDelegate {
 
     private func positionNearStatusItem() {
         guard let p = panel else { return }
-        if let btn = statusButton, let btnWin = btn.window, let screen = btnWin.screen {
+        if let btn = statusButton, !btn.isHidden, let btnWin = btn.window,
+           btnWin.isVisible, let screen = btnWin.screen {
             let vis = screen.visibleFrame
             var x = btnWin.frame.maxX - p.frame.width + 8
             x = min(x, vis.maxX - 12)

@@ -44,6 +44,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 mv "$APP/Contents/MacOS/ClipboardTool" "$APP/Contents/MacOS/RubickScreenshotTest"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable RubickScreenshotTest' "$APP/Contents/Info.plist"
 cp Resources/menuGlyph.png "$APP/Contents/Resources/" 2>/dev/null || true
+cp Resources/AppIcon.png "$APP/Contents/Resources/" 2>/dev/null || true
 if [ -f Resources/AppIcon.icns ]; then
   cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 elif [ -f build/AppIcon.icns ]; then

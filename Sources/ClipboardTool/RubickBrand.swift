@@ -8,49 +8,56 @@ enum RubickBrand {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "开发版"
     }
 
+    private static let appLogo: NSImage? = {
+        Bundle.main.url(forResource: "AppIcon", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+            ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
+    }()
+
+    private static let menuLogo: NSImage? = {
+        Bundle.main.url(forResource: "menuGlyph", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+            ?? appLogo
+    }()
+
     static func image(size: CGFloat, appIcon: Bool = false) -> NSImage {
+        if let logo = appLogo {
+            return resized(logo, to: size)
+        }
+        return fallback(size: size)
+    }
+
+    /// 菜单栏用单独裁好的 18pt/2x 品牌图；找不到资源时退回应用大图
+    static func menuBarImage(size: CGFloat) -> NSImage {
+        if let logo = menuLogo {
+            return resized(logo, to: size)
+        }
+        return fallback(size: size)
+    }
+
+    private static func resized(_ source: NSImage, to size: CGFloat) -> NSImage {
+        let copy = (source.copy() as? NSImage) ?? source
+        copy.size = NSSize(width: size, height: size)
+        copy.isTemplate = false
+        copy.accessibilityDescription = "拉比克"
+        return copy
+    }
+
+    /// 脱离 app bundle（测试/裸 swift run）时的兜底，不让品牌入口空白
+    private static func fallback(size: CGFloat) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { bounds in
-            NSGraphicsContext.saveGraphicsState()
-            defer { NSGraphicsContext.restoreGraphicsState() }
-            let transform = NSAffineTransform()
-            transform.scale(by: size / 100)
-            transform.concat()
-            if appIcon {
-                NSColor(srgbRed: 0.10, green: 0.38, blue: 0.27, alpha: 1).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 5, y: 5, width: 90, height: 90), xRadius: 21, yRadius: 21).fill()
+            let rect = bounds.insetBy(dx: bounds.width * 0.04, dy: bounds.height * 0.04)
+            NSColor(srgbRed: 0.06, green: 0.34, blue: 0.24, alpha: 1).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: rect.width * 0.22, yRadius: rect.width * 0.22).fill()
+            if let symbol = NSImage(systemSymbolName: "eye.fill", accessibilityDescription: "拉比克") {
+                let side = bounds.width * 0.34
+                let tr = NSAffineTransform()
+                tr.translateX(by: (bounds.width - side) / 2, yBy: (bounds.height - side) / 2)
+                tr.concat()
+                symbol.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
             }
-            // Hood peak, turned shoulders and a sharp lower hem; no enclosing shield.
-            let hood = NSBezierPath()
-            hood.move(to: NSPoint(x: 50, y: 85))
-            hood.curve(to: NSPoint(x: 23, y: 51), controlPoint1: NSPoint(x: 39, y: 78), controlPoint2: NSPoint(x: 25, y: 62))
-            hood.line(to: NSPoint(x: 18, y: 25))
-            hood.line(to: NSPoint(x: 34, y: 30))
-            hood.line(to: NSPoint(x: 50, y: 16))
-            hood.line(to: NSPoint(x: 66, y: 30))
-            hood.line(to: NSPoint(x: 82, y: 25))
-            hood.line(to: NSPoint(x: 77, y: 51))
-            hood.curve(to: NSPoint(x: 50, y: 85), controlPoint1: NSPoint(x: 75, y: 62), controlPoint2: NSPoint(x: 61, y: 78))
-            hood.lineWidth = 5
-            hood.lineJoinStyle = .round
-            hood.lineCapStyle = .round
-            (appIcon ? NSColor(srgbRed: 0.80, green: 0.97, blue: 0.81, alpha: 1) : NSColor.black).setStroke()
-            hood.stroke()
-            let face = NSBezierPath()
-            face.move(to: NSPoint(x: 33, y: 53))
-            face.line(to: NSPoint(x: 50, y: 64))
-            face.line(to: NSPoint(x: 67, y: 53))
-            face.move(to: NSPoint(x: 35, y: 44))
-            face.line(to: NSPoint(x: 42, y: 41))
-            face.move(to: NSPoint(x: 58, y: 41))
-            face.line(to: NSPoint(x: 65, y: 44))
-            face.lineWidth = 4.5
-            face.lineCapStyle = .round
-            face.lineJoinStyle = .round
-            face.stroke()
             return true
         }
-        image.isTemplate = !appIcon
-        image.accessibilityDescription = "拉比克兜帽"
+        image.isTemplate = false
+        image.accessibilityDescription = "拉比克"
         return image
     }
 }

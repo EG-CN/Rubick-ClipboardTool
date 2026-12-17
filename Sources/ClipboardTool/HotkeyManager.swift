@@ -15,6 +15,7 @@ final class HotkeyManager {
         case longScreenshot = 7
         case delayedScreenshot = 8
         case screenRecord = 9
+        case pinPassThrough = 10
     }
 
     static let shared = HotkeyManager()
@@ -32,6 +33,19 @@ final class HotkeyManager {
 
     private var refs: [Action: EventHotKeyRef] = [:]
     private var handlerRef: EventHandlerRef?
+    private static let defaults: [Action: Hotkey] = [
+        .togglePanel: Hotkey(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧V"),
+        .screenshot: Hotkey(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧A"),
+        .openSettings: Hotkey(keyCode: UInt32(kVK_ANSI_Comma), modifiers: UInt32(optionKey | shiftKey), display: "⌥⇧,"),
+        .dragTranslate: Hotkey(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧D"),
+        .pinClipboard: Hotkey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧P"),
+        .dragOCR: Hotkey(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧X"),
+        .longScreenshot: Hotkey(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧L"),
+        .screenRecord: Hotkey(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | optionKey), display: "⌘⌥R"),
+        // 保留文件选择器的「前往文件夹」⌘⇧G，不注册为全局截图键。
+        .delayedScreenshot: Hotkey(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(cmdKey | optionKey | shiftKey), display: "⌘⌥⇧G"),
+        .pinPassThrough: Hotkey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(cmdKey | optionKey), display: "⌥⌘P")
+    ]
 
     private init() {
         loadDefaults()
@@ -45,31 +59,20 @@ final class HotkeyManager {
 
     private func loadDefaults() {
         let d = UserDefaults.standard
-        hotkeys[.togglePanel] = read(d, "hk.panel", keyCode: UInt32(kVK_ANSI_V), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧V")
-        hotkeys[.screenshot] = read(d, "hk.screenshot", keyCode: UInt32(kVK_ANSI_A), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧A")
-        // ⌘, 是全系统 App 的「设置」快捷键，不能作为全局热键默认值（会劫持所有应用）
-        hotkeys[.openSettings] = read(d, "hk.settings", keyCode: UInt32(kVK_ANSI_Comma), mods: UInt32(optionKey | shiftKey), display: "⌥⇧,")
-        hotkeys[.dragTranslate] = read(d, "hk.dragTranslate", keyCode: UInt32(kVK_ANSI_D), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧D")
-        hotkeys[.pinClipboard] = read(d, "hk.pinClipboard", keyCode: UInt32(kVK_ANSI_P), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧P")
-        hotkeys[.dragOCR] = read(d, "hk.dragOCR", keyCode: UInt32(kVK_ANSI_X), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧X")
-        hotkeys[.longScreenshot] = read(d, "hk.longShot", keyCode: UInt32(kVK_ANSI_L), mods: UInt32(cmdKey | shiftKey), display: "⌘⇧L")
-        hotkeys[.screenRecord] = read(d, "hk.screenRecord", keyCode: UInt32(kVK_ANSI_R), mods: UInt32(cmdKey | optionKey), display: "⌘⌥R")
-        // 保留文件选择器的「前往文件夹」⌘⇧G，不注册为全局截图键。
-        var delayed = read(d, "hk.delayShot", keyCode: UInt32(kVK_ANSI_G), mods: UInt32(cmdKey | optionKey | shiftKey), display: "⌘⌥⇧G")
+        for action in Action.allCases { hotkeys[action] = read(d, keyString(action), Self.defaults[action]!) }
+        var delayed = hotkeys[.delayedScreenshot]!
         if delayed.keyCode == UInt32(kVK_ANSI_G), delayed.modifiers == UInt32(cmdKey | shiftKey) {
-            delayed = Hotkey(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(cmdKey | optionKey | shiftKey), display: "⌘⌥⇧G")
+            delayed = Self.defaults[.delayedScreenshot]!
             d.set(["keyCode": delayed.keyCode, "mods": delayed.modifiers, "display": delayed.display], forKey: "hk.delayShot")
         }
         hotkeys[.delayedScreenshot] = delayed
     }
 
-    private func read(_ d: UserDefaults, _ key: String, keyCode: UInt32, mods: UInt32, display: String) -> Hotkey {
-        guard let dict = d.dictionary(forKey: key) else {
-            return Hotkey(keyCode: keyCode, modifiers: mods, display: display)
-        }
-        return Hotkey(keyCode: dict["keyCode"] as? UInt32 ?? keyCode,
-                      modifiers: dict["mods"] as? UInt32 ?? mods,
-                      display: dict["display"] as? String ?? display)
+    private func read(_ d: UserDefaults, _ key: String, _ fallback: Hotkey) -> Hotkey {
+        guard let dict = d.dictionary(forKey: key) else { return fallback }
+        return Hotkey(keyCode: dict["keyCode"] as? UInt32 ?? fallback.keyCode,
+                      modifiers: dict["mods"] as? UInt32 ?? fallback.modifiers,
+                      display: dict["display"] as? String ?? fallback.display)
     }
 
     private func keyString(_ a: Action) -> String {
@@ -83,6 +86,7 @@ final class HotkeyManager {
         case .longScreenshot: return "hk.longShot"
         case .screenRecord: return "hk.screenRecord"
         case .delayedScreenshot: return "hk.delayShot"
+        case .pinPassThrough: return "hk.pinPassThrough"
         }
     }
 
@@ -104,27 +108,7 @@ final class HotkeyManager {
     }
 
     func reset(_ action: Action) {
-        let def: Hotkey
-        switch action {
-        case .togglePanel:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧V")
-        case .screenshot:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_A), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧A")
-        case .openSettings:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_Comma), modifiers: UInt32(optionKey | shiftKey), display: "⌥⇧,")
-        case .dragTranslate:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧D")
-        case .pinClipboard:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧P")
-        case .dragOCR:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_X), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧X")
-        case .longScreenshot:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧L")
-        case .screenRecord:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | optionKey), display: "⌘⌥R")
-        case .delayedScreenshot:
-            def = Hotkey(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(cmdKey | optionKey | shiftKey), display: "⌘⌥⇧G")
-        }
+        let def = Self.defaults[action]!
         update(action, keyCode: def.keyCode, modifiers: def.modifiers, display: def.display)
     }
 

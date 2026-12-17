@@ -13,8 +13,6 @@ enum RubickTheme {
     static let emerald = Color(hex: 0x23845B)
     /// 暗色环境主色（Arcane Phosphor 荧光）
     static let emeraldBright = Color(hex: 0x34D399)
-    /// 实心填充/徽章（双模式通用）
-    static let emeraldSolid = Color(hex: 0x10B981)
 
     // ── 暗色表面 ──
     static let darkBackground = Color(hex: 0x101419)
@@ -29,7 +27,6 @@ enum RubickTheme {
     static let lightMuted = Color(hex: 0x8A9188)
     static let lightBackground = Color(hex: 0xFBFCFA)
     static let lightSidebar = Color(hex: 0xF1F4EF)
-    static let lightOutline = Color(hex: 0xD8DED6)
 
     // ── scheme-aware 取用 ──
 
@@ -79,19 +76,6 @@ enum RubickTheme {
         scheme == .dark ? Color.white.opacity(0.1) : Color.black.opacity(0.1)
     }
 
-    /// 面板底衬（奥术夜幕/黎明：顶部极光渐变 + 基底色，垫在材质后透出）
-    static func panelAurora(_ scheme: ColorScheme) -> some View {
-        let base = scheme == .dark ? Color(hex: 0x101419) : lightBackground
-        let glowTop = scheme == .dark ? Color(hex: 0x17362B) : Color(hex: 0xD9EBDB)
-        return ZStack {
-            base
-            LinearGradient(colors: [glowTop.opacity(scheme == .dark ? 0.85 : 0.65),
-                                    base.opacity(0)],
-                           startPoint: UnitPoint(x: 0.5, y: 0),
-                           endPoint: UnitPoint(x: 0.5, y: 0.5))
-        }
-    }
-
     /// 渐变发丝描边（顶部祖母绿 → 底部近乎透明）
     static func panelGradientBorder(_ scheme: ColorScheme) -> LinearGradient {
         LinearGradient(colors: [primary(scheme).opacity(0.35), primary(scheme).opacity(0.04)],
@@ -105,9 +89,6 @@ enum RubickTheme {
     }
 
     // ── 圆角/间距 token（新代码使用；存量按触碰渐进收敛）──
-    static let radiusS: CGFloat = 5
-    static let radiusM: CGFloat = 8
-    static let radiusL: CGFloat = 12
     static let radiusXL: CGFloat = 16
 
     // ── AppKit 手绘取用（状态菜单/晾衣绳/长截图等 NSView 场景）──
@@ -292,37 +273,4 @@ extension View {
         modifier(SpellSlotModifier(hovering: hovering, selected: selected, cornerRadius: cornerRadius))
     }
 
-}
-
-// MARK: - 机械键帽（Arcane Obsidian 特征件：快捷键真实按键质感）
-
-struct Keycap: View {
-    let text: String
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-            .foregroundStyle(RubickTheme.onSurface(scheme).opacity(0.9))
-            .padding(.horizontal, 6)
-            .frame(minHeight: 20)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(keyFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(keyBorder, lineWidth: 1)
-            )
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Color.black.opacity(0.4)).frame(height: 1).blur(radius: 0.5)
-            }
-    }
-
-    private var keyFill: Color {
-        scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.05)
-    }
-    private var keyBorder: Color {
-        scheme == .dark ? Color.white.opacity(0.12) : RubickTheme.hairline(scheme)
-    }
 }

@@ -16,26 +16,30 @@ final class SettingsController {
     var isVisible: Bool { window?.isVisible ?? false }
 
     func toggle() {
-        if isVisible { close() } else { show() }
+        // 窗口被别的 App 压在后面时，按快捷键应先拉到最前，而不是误关掉
+        if let window, window.isVisible, window.isKeyWindow { close() } else { show() }
     }
 
     func show() {
         if window == nil {
             let host = NSHostingView(rootView: SettingsView().environmentObject(HistoryStore.shared))
-            let w = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 840, height: 620),
-                             styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 700),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.hidesOnDeactivate = false
-            w.becomesKeyOnlyIfNeeded = false
-            w.level = .normal
+            w.isMovableByWindowBackground = true
             w.title = "拉比克设置"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.titlebarSeparatorStyle = .none
+            w.level = .normal
             w.isOpaque = false
             w.backgroundColor = .clear
-            w.minSize = NSSize(width: 800, height: 580)
-            w.titlebarAppearsTransparent = true
+            w.minSize = NSSize(width: 940, height: 640)
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             w.contentView = host
             w.center()
+            w.setFrameAutosaveName("RubickSettingsWindow")
             w.isReleasedWhenClosed = false
             window = w
             // 关窗即退出录制态：录制器的本地 keyDown 监控会无条件吞键，
@@ -48,8 +52,10 @@ final class SettingsController {
             }
         }
         ActivationPolicyKeeper.shared.acquire("settings")
-        window?.orderFrontRegardless()
+        window?.deminiaturize(nil)
+        NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 
     func close() {
@@ -210,6 +216,7 @@ func actionLabel(_ action: HotkeyManager.Action) -> String {
     case .longScreenshot: return "长截图（滚动拼接 · ⌘⇧L）"
     case .screenRecord: return "录屏（区域录制 · 导出 GIF/MP4）"
     case .delayedScreenshot: return "延时截图（倒计时后框选）"
+    case .pinPassThrough: return "解除贴图鼠标穿透（全部）"
     }
 }
 
@@ -221,17 +228,16 @@ struct SettingsView: View {
     @ObservedObject var panelKeys = PanelKeyConfig.shared
     @Environment(\.colorScheme) private var scheme
     @State private var pane: Pane = .overview
-    // WP9.5 设置搜索（静态索引 → Pane 跳转）
-    @State private var searchQuery = "" 
+    @State private var searchQuery = ""
+    @State private var hotkeyScope: HotkeyScope = .global
+    @State private var hoveredPane: Pane?
     @State private var autoLaunch = false
     @AppStorage("interaction.haptics") private var hapticsEnabled = true
     @State private var ignorePassword = ClipboardMonitor.shared.ignorePasswordManagers
     @AppStorage("pasteAuto") private var pasteAuto = true
     @AppStorage("panel.form") private var panelForm = "panel"
     @AppStorage("clothesline.autoRetract") private var autoRetract = true
-    @AppStorage("clothesline.maxWidth") private var ropeMaxWidth: Double = 60
-    @AppStorage("clothesline.tilt") private var cardTilt: Double = 3
-    @State private var keepOpen = UserDefaults.standard.object(forKey: "keepPanelOpen") as? Bool ?? true
+    @AppStorage("keepPanelOpen") private var keepOpen = true
     @State private var limit: Int = HistoryStore.shared.limit
     @State private var trusted = AXIsProcessTrusted()
     @State private var screenAllowed = CaptureController.screenRecordingAllowed()
@@ -248,23 +254,68 @@ struct SettingsView: View {
     @AppStorage("capture.longShot") private var longShot = true
     @AppStorage("capture.delaySeconds") private var delaySeconds = 3
     @AppStorage("panel.rememberPosition") private var rememberPosition = true
+    @AppStorage("menuBar.hidden") private var hideMenuBarIcon = false
     @State private var llmTesting = false
 
     enum Pane: String, CaseIterable {
-        case overview = "概览", general = "通用", history = "剪贴板", capture = "截图与钉图", hotkeys = "快捷键", smart = "识别与翻译", about = "关于"
+        case overview = "概览"
+        case general = "通用"
+        case history = "剪贴板"
+        case capture = "截图与贴图"
+        case hotkeys = "快捷键"
+        case smart = "识别与翻译"
+        case about = "关于"
 
         var icon: String {
             switch self {
-            case .overview: return "square.grid.2x2"
+            case .overview: return "square.grid.2x2.fill"
+            case .general: return "gearshape.fill"
+            case .history: return "clipboard.fill"
             case .capture: return "viewfinder"
-            case .general: return "gearshape"
             case .hotkeys: return "keyboard"
-            case .history: return "clock.arrow.circlepath"
             case .smart: return "text.viewfinder"
-            case .about: return "info.circle"
+            case .about: return "info.circle.fill"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .overview: return "常用入口与运行概况"
+            case .general: return "启动、外观、菜单栏与系统权限"
+            case .history: return "面板形态、粘贴行为与历史记录"
+            case .capture: return "框选、长截图与悬浮贴图"
+            case .hotkeys: return "全局、面板与标注编辑器快捷键"
+            case .smart: return "OCR、翻译与大模型接口"
+            case .about: return "版本信息与项目链接"
             }
         }
     }
+
+    enum HotkeyScope: String, CaseIterable {
+        case global = "全局"
+        case panel = "面板内"
+        case annotate = "标注编辑器"
+
+        var title: String {
+            switch self {
+            case .global: return "全局快捷键"
+            case .panel: return "面板内快捷键"
+            case .annotate: return "标注编辑器快捷键"
+            }
+        }
+    }
+
+    private struct NavGroup {
+        let title: String
+        let panes: [Pane]
+    }
+
+    private static let navGroups: [NavGroup] = [
+        .init(title: "工作台", panes: [.overview]),
+        .init(title: "偏好", panes: [.general, .hotkeys]),
+        .init(title: "工具", panes: [.history, .capture, .smart]),
+        .init(title: "信息", panes: [.about]),
+    ]
 
     init(initialPane: Pane = .overview) {
         _pane = State(initialValue: initialPane)
@@ -275,10 +326,13 @@ struct SettingsView: View {
             sidebar
             content
         }
-        .frame(minWidth: 800, idealWidth: 840, maxWidth: .infinity, minHeight: 550, idealHeight: 590, maxHeight: .infinity)
-        // 稿为不透明黑曜石（obsidian-900）——behind-window 毛玻璃会把桌面内容透进来
-        .background(RubickTheme.panelBase(scheme))
-        .rimSignature()
+        .frame(minWidth: 940, idealWidth: 1040, maxWidth: .infinity,
+               minHeight: 620, idealHeight: 700, maxHeight: .infinity)
+        .background(rootBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(RubickTheme.hairline(scheme).opacity(0.9), lineWidth: 1))
+        .ignoresSafeArea()
         .tint(RubickTheme.primary(scheme))
         .onAppear {
             autoLaunch = SMAppService.mainApp.status == .enabled
@@ -292,49 +346,375 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: 侧边栏
+    // MARK: - 视觉基底与辅助组件
 
-    private func brandEmblem(_ size: CGFloat) -> some View {
-        RubickEmblem(size: size)
+    private var rootBackground: some View {
+        ZStack {
+            RubickTheme.panelBase(scheme)
+            RadialGradient(colors: [RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.10 : 0.06), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 520)
+        }
     }
 
-    /// WP9.5 静态搜索索引：条目名 + 关键词 → Pane（~30 条，覆盖各 pane 的真实设置项）
+    private var sidebarBackground: some View {
+        ZStack {
+            RubickTheme.panelSidebar(scheme)
+            RadialGradient(colors: [RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.12 : 0.07), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 340)
+        }
+    }
+
+    private var openSettingsShortcut: String {
+        HotkeyManager.shared.hotkeys[.openSettings]?.display ?? "⌥⇧,"
+    }
+
+    private var paneBadgeText: String {
+        switch pane {
+        case .overview: return "运行中"
+        case .general: return hideMenuBarIcon ? "菜单栏已隐藏" : "系统就绪"
+        case .history: return "\(store.items.count) 条记录"
+        case .capture: return HotkeyManager.shared.hotkeys[.screenshot]?.display ?? "⌘⇧A"
+        case .hotkeys: return "全部可自定义"
+        case .smart: return "本地优先"
+        case .about: return "v\(RubickBrand.displayVersion)"
+        }
+    }
+
+    private func sectionLabel(_ title: String, icon: String, subtitle: String? = nil) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(RubickTheme.primary(scheme))
+                .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.14 : 0.10)))
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(RubickTheme.onSurface(scheme))
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(RubickTheme.muted(scheme))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, icon: String,
+                                              subtitle: String? = nil,
+                                              @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            sectionLabel(title, icon: icon, subtitle: subtitle)
+            settingCard { content() }
+        }
+    }
+
+    private func settingsRow<Control: View>(_ title: String, detail: String? = nil,
+                                            icon: String? = nil,
+                                            @ViewBuilder control: () -> Control) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(RubickTheme.primary(scheme))
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.12 : 0.10)))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(RubickTheme.onSurface(scheme))
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(RubickTheme.muted(scheme))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 12)
+            control()
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rowDivider: some View {
+        Divider().opacity(scheme == .dark ? 0.22 : 0.35)
+    }
+
+    private func heroBadge(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(RubickTheme.muted(scheme))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(RubickTheme.surfaceHigh(scheme).opacity(0.85)))
+            .overlay(Capsule().strokeBorder(RubickTheme.hairline(scheme).opacity(0.8), lineWidth: 1))
+    }
+
+    // MARK: - 侧边栏
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            brandHeader
+            searchBox
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if searchQuery.isEmpty {
+                        navGroupsView
+                    } else {
+                        searchResultsView
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 2)
+                .padding(.bottom, 12)
+            }
+            .scrollIndicators(.hidden)
+            .frame(maxHeight: .infinity, alignment: .top)
+            sidebarFooter
+        }
+        .frame(width: 236)
+        .background(sidebarBackground)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Color.white.opacity(scheme == .dark ? 0.06 : 0.25))
+                .frame(width: 1)
+        }
+    }
+
+    private var brandHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                RubickEmblem(size: 44)
+                    .shadow(color: RubickTheme.primary(scheme).opacity(0.38), radius: 14, y: 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("拉比克").font(RubickTheme.brandFont(21, .bold))
+                    Text("RUBICK CONTROL")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .kerning(1.3)
+                        .foregroundStyle(RubickTheme.muted(scheme).opacity(0.8))
+                }
+            }
+            HStack(spacing: 7) {
+                heroBadge("v\(RubickBrand.displayVersion)")
+                Text("剪贴板 · 截图 · 识别")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(RubickTheme.muted(scheme).opacity(0.8))
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 46)
+        .padding(.bottom, 14)
+    }
+
+    private var searchBox: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(searchQuery.isEmpty ? RubickTheme.muted(scheme) : RubickTheme.primary(scheme))
+            TextField("搜索设置…", text: $searchQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .foregroundStyle(RubickTheme.onSurface(scheme))
+            if !searchQuery.isEmpty {
+                Button { searchQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(RubickTheme.muted(scheme))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(RubickTheme.surfaceHigh(scheme)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(RubickTheme.hairline(scheme).opacity(0.55), lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private var navGroupsView: some View {
+        ForEach(Array(Self.navGroups.enumerated()), id: \.offset) { _, group in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.title)
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .kerning(1.0)
+                    .foregroundStyle(RubickTheme.muted(scheme).opacity(0.65))
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 3)
+                ForEach(group.panes, id: \.self) { p in
+                    navRow(p)
+                }
+            }
+        }
+    }
+
+    private func navRow(_ p: Pane) -> some View {
+        let selected = pane == p
+        let hovered = hoveredPane == p
+        let selectedFill = Color(nsColor: RubickTheme.nsSolid(dark: scheme == .dark,
+                                                              alpha: scheme == .dark ? 0.19 : 0.12))
+        let selectedBorder = Color(nsColor: RubickTheme.nsAccent(dark: scheme == .dark,
+                                                                 alpha: scheme == .dark ? 0.50 : 0.40))
+        return Button {
+            pane = p
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: p.icon)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? RubickTheme.navFeaturedText(scheme) : RubickTheme.muted(scheme))
+                    .frame(width: 20)
+                Text(p.rawValue)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? RubickTheme.navFeaturedText(scheme) : RubickTheme.onSurface(scheme).opacity(0.92))
+                Spacer()
+                if selected {
+                    Circle()
+                        .fill(RubickTheme.primary(scheme))
+                        .frame(width: 5, height: 5)
+                        .shadow(color: RubickTheme.primary(scheme), radius: 4)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(selected ? selectedFill : (hovered
+                    ? (scheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.035))
+                    : Color.clear)))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(selected ? selectedBorder : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                hoveredPane = p
+            } else if hoveredPane == p {
+                hoveredPane = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var searchResultsView: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("搜索结果")
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .kerning(1.0)
+                .foregroundStyle(RubickTheme.muted(scheme).opacity(0.65))
+                .padding(.horizontal, 8)
+                .padding(.bottom, 3)
+            ForEach(searchResults, id: \.title) { entry in
+                Button {
+                    pane = entry.pane
+                    if let scope = entry.hotkeyScope { hotkeyScope = scope }
+                    searchQuery = ""
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: entry.pane.icon)
+                            .font(.system(size: 11))
+                            .foregroundStyle(RubickTheme.primary(scheme))
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.title)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(RubickTheme.onSurface(scheme))
+                            Text(entry.pane.rawValue)
+                                .font(.system(size: 10))
+                                .foregroundStyle(RubickTheme.muted(scheme).opacity(0.7))
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            if searchResults.isEmpty {
+                HStack {
+                    Spacer()
+                    Text("无匹配设置项")
+                        .font(.system(size: 12))
+                        .foregroundStyle(RubickTheme.muted(scheme))
+                        .padding(.vertical, 14)
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private var sidebarFooter: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(RubickTheme.primary(scheme))
+                .frame(width: 6, height: 6)
+                .shadow(color: RubickTheme.primary(scheme), radius: 3)
+            Text("系统就绪")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(RubickTheme.muted(scheme))
+            Spacer()
+            let v = ProcessInfo.processInfo.operatingSystemVersion
+            Text("macOS \(v.majorVersion).\(v.minorVersion)")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(RubickTheme.muted(scheme).opacity(0.65))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06))
+                .frame(height: 1)
+        }
+    }
+
+    // MARK: - 设置搜索索引
+
     private struct SearchEntry {
         let title: String
         let keywords: String
         let pane: Pane
+        var hotkeyScope: HotkeyScope? = nil
     }
+
     private static let searchIndex: [SearchEntry] = [
         SearchEntry(title: "剪贴板历史", keywords: "历史 列表 上限 条数", pane: .history),
         SearchEntry(title: "面板形态", keywords: "原生 dock 随手夹 形态", pane: .history),
         SearchEntry(title: "取用后自动粘贴", keywords: "粘贴 双击 单击 自动", pane: .history),
-        SearchEntry(title: "单击直接粘贴", keywords: "单击 粘贴 快捷", pane: .history),
         SearchEntry(title: "粘贴后保持面板打开", keywords: "保持 打开 连续", pane: .history),
-        SearchEntry(title: "触发策略", keywords: "触发 刘海 拖文件", pane: .history),
-        SearchEntry(title: "取空自动收绳", keywords: "收绳 自动", pane: .history),
-        SearchEntry(title: "绳子最大宽度", keywords: "绳宽 宽度 跨度", pane: .history),
-        SearchEntry(title: "卡片倾斜幅度", keywords: "倾斜 摇摆 拍立得", pane: .history),
+        SearchEntry(title: "拖入自动出现", keywords: "触发 刘海 拖文件 文件夹 随手夹 托盘", pane: .history),
+        SearchEntry(title: "取空自动收起", keywords: "收绳 自动 收起 随手夹 托盘", pane: .history),
+        SearchEntry(title: "悬浮托盘", keywords: "随手夹 托盘 悬浮 全宽 长度 宽度", pane: .history),
+        SearchEntry(title: "隐藏菜单栏图标", keywords: "菜单栏 状态栏 图标 隐藏 显示 托盘", pane: .general),
+        SearchEntry(title: "开机自动启动", keywords: "启动 登录 自启", pane: .general),
         SearchEntry(title: "触觉反馈", keywords: "触觉 震动 haptic", pane: .general),
         SearchEntry(title: "主题外观", keywords: "主题 外观 深色 浅色", pane: .general),
         SearchEntry(title: "忽略密码管理器", keywords: "密码 敏感 内容", pane: .general),
-        SearchEntry(title: "开机自动启动", keywords: "启动 登录 自启", pane: .overview),
-        SearchEntry(title: "屏幕录制权限", keywords: "权限 录制 屏幕", pane: .overview),
-        SearchEntry(title: "辅助功能权限", keywords: "权限 辅助 粘贴", pane: .overview),
+        SearchEntry(title: "屏幕录制权限", keywords: "权限 录制 屏幕", pane: .general),
+        SearchEntry(title: "辅助功能权限", keywords: "权限 辅助 粘贴", pane: .general),
         SearchEntry(title: "区域截图", keywords: "截图 框选 ⌘⇧A", pane: .capture),
         SearchEntry(title: "延时截图", keywords: "延时 倒计时 ⌘⌥⇧G", pane: .capture),
         SearchEntry(title: "长截图", keywords: "长截图 滚动 拼接 ⌘⇧L", pane: .capture),
         SearchEntry(title: "智能吸附", keywords: "吸附 snap 窗口", pane: .capture),
         SearchEntry(title: "贴图默认大小", keywords: "贴图 缩放 默认 钉图", pane: .capture),
         SearchEntry(title: "钉图", keywords: "钉图 贴图 钉在桌面", pane: .capture),
-        SearchEntry(title: "全局快捷键", keywords: "快捷键 录制 冲突 组合键", pane: .hotkeys),
-        SearchEntry(title: "标注键位", keywords: "标注 键位 工具", pane: .hotkeys),
-        SearchEntry(title: "面板键位", keywords: "面板 数字键 ⌘1", pane: .hotkeys),
+        SearchEntry(title: "全局快捷键", keywords: "快捷键 录制 冲突 组合键", pane: .hotkeys, hotkeyScope: .global),
+        SearchEntry(title: "标注键位", keywords: "标注 键位 工具", pane: .hotkeys, hotkeyScope: .annotate),
+        SearchEntry(title: "面板键位", keywords: "面板 数字键 ⌘1", pane: .hotkeys, hotkeyScope: .panel),
         SearchEntry(title: "识别语言", keywords: "OCR 识别 语言", pane: .smart),
         SearchEntry(title: "翻译引擎", keywords: "翻译 引擎 Apple 大模型", pane: .smart),
         SearchEntry(title: "翻译方向", keywords: "翻译 方向 中英", pane: .smart),
         SearchEntry(title: "大模型接口", keywords: "大模型 LLM 接口 API Key 模型", pane: .smart),
         SearchEntry(title: "版本与帮助", keywords: "版本 关于 帮助 README", pane: .about),
     ]
+
     private var searchResults: [SearchEntry] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
@@ -343,295 +723,356 @@ struct SettingsView: View {
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // 品牌区（稿：R 徽标 + 名称 + 版本 Preferences 副标）
-            HStack(spacing: 10) {
-                brandEmblem(28)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("拉比克").font(RubickTheme.brandFont(15))
-                    Text("v\(RubickBrand.displayVersion) Preferences")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(RubickTheme.muted(scheme).opacity(0.75))
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
-            .padding(.bottom, 10)
+    // MARK: - 内容区
 
-            // WP9.5 搜索框（品牌区下）
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(searchQuery.isEmpty ? RubickTheme.muted(scheme) : RubickTheme.primary(scheme))
-                TextField("搜索设置…", text: $searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(RubickTheme.onSurface(scheme))
-                if !searchQuery.isEmpty {
-                    Button {
-                        searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(RubickTheme.muted(scheme))
-                    }
-                    .buttonStyle(.plain)
-                }
+    private var content: some View {
+        VStack(spacing: 0) {
+            paneTopBar
+            ScrollView {
+                paneBody
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 30)
+                    .padding(.top, 4)
+                    .padding(.bottom, 34)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
-            .padding(.horizontal, 8)
-            .padding(.bottom, 10)
-
-            if searchQuery.isEmpty {
-            VStack(spacing: 2) {
-                ForEach(Pane.allCases, id: \.self) { p in
-                    Button {
-                        pane = p
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: p.icon)
-                                .font(.system(size: 13))
-                                .frame(width: 18)
-                            Text(p.rawValue)
-                                .font(.system(size: 13))
-                            Spacer()
-                            // 选中态右缘发光点（稿 shadow 0 0 8px primary）
-                            if pane == p {
-                                Circle()
-                                    .fill(RubickTheme.primary(scheme))
-                                    .frame(width: 6, height: 6)
-                                    .shadow(color: RubickTheme.primary(scheme), radius: 4)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        // WP11.1 featured 胶囊：暗 emerald 20%/.5 边/#8CF0CB 字；亮 13%/.4 边/#0C5B3C 字
-                        .background(RoundedRectangle(cornerRadius: 9).fill(pane == p
-                                                                           ? Color(nsColor: RubickTheme.nsSolid(dark: scheme == .dark, alpha: scheme == .dark ? 0.20 : 0.13))
-                                                                           : Color.clear))
-                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(pane == p
-                                                                                ? Color(nsColor: RubickTheme.nsAccent(dark: scheme == .dark, alpha: scheme == .dark ? 0.5 : 0.4))
-                                                                                : .clear, lineWidth: 1))
-                        .foregroundStyle(pane == p ? RubickTheme.navFeaturedText(scheme) : RubickTheme.muted(scheme))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 8)
-            } else {
-                // 搜索结果：点击跳 pane
-                VStack(spacing: 2) {
-                    ForEach(searchResults, id: \.title) { entry in
-                        Button {
-                            pane = entry.pane
-                            searchQuery = ""
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: entry.pane.icon)
-                                    .font(.system(size: 11))
-                                    .frame(width: 16)
-                                Text(entry.title)
-                                    .font(.system(size: 12.5))
-                                Spacer()
-                                Text(entry.pane.rawValue)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(RubickTheme.muted(scheme).opacity(0.7))
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if searchResults.isEmpty {
-                        Text("无匹配设置项")
-                            .font(.system(size: 12))
-                            .foregroundStyle(RubickTheme.muted(scheme))
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .padding(.horizontal, 8)
-            }
-
-            Spacer()
-
-            // 底部状态行（稿：绿点 系统就绪 · macOS 版本）
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(RubickTheme.emerald)
-                    .frame(width: 7, height: 7)
-                    .shadow(color: RubickTheme.emerald, radius: 3)
-                Text("系统就绪")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(RubickTheme.muted(scheme))
-                Spacer()
-                let v = ProcessInfo.processInfo.operatingSystemVersion
-                Text("macOS \(v.majorVersion).\(v.minorVersion)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(RubickTheme.muted(scheme).opacity(0.7))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
         }
-        .frame(width: 206)
-        .background(RubickTheme.panelSidebar(scheme))
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var paneTopBar: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.14 : 0.10))
+                Image(systemName: pane.icon)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(RubickTheme.primary(scheme))
+            }
+            .frame(width: 46, height: 46)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(RubickTheme.primary(scheme).opacity(0.22), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(pane.rawValue)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(RubickTheme.onSurface(scheme))
+                Text(pane.subtitle)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(RubickTheme.muted(scheme))
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 6) {
+                Circle().fill(RubickTheme.primary(scheme)).frame(width: 6, height: 6)
+                Text(paneBadgeText)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(RubickTheme.primary(scheme))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(RubickTheme.primary(scheme).opacity(0.08)))
+            .overlay(Capsule().strokeBorder(RubickTheme.primary(scheme).opacity(0.18), lineWidth: 1))
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, 28)
+        .padding(.bottom, 16)
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [.clear, RubickTheme.primary(scheme).opacity(0.20), .clear],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(height: 1)
+                .padding(.horizontal, 30)
         }
     }
 
-    // MARK: 内容区
-
     @ViewBuilder
-    private var content: some View {
+    private var paneBody: some View {
         switch pane {
         case .overview: overviewPane
-        case .capture: capturePane
         case .general: generalPane
-        case .hotkeys: hotkeysPane
         case .history: historyPane
+        case .capture: capturePane
+        case .hotkeys: hotkeysPane
         case .smart: smartPane
         case .about: aboutPane
         }
     }
 
-    private func paneHeader(_ title: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.system(size: 21, weight: .semibold))
-            Text(subtitle).font(.system(size: 13)).foregroundStyle(RubickTheme.muted(scheme))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 4)
-    }
-
-    /// WP11.1 玻璃分组行（spec §10：暗 white 3.5%/white 6% 边；亮 white 65%/black 6% 边）
     private func settingCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: RubickTheme.radiusXL)
-                .fill(scheme == .dark ? Color.white.opacity(0.035) : Color.white.opacity(0.65)))
-            .overlay(RoundedRectangle(cornerRadius: RubickTheme.radiusXL)
-                .strokeBorder(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06), lineWidth: 1))
-            .padding(.horizontal, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(scheme == .dark ? Color.white.opacity(0.04) : Color.white.opacity(0.72))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [RubickTheme.primary(scheme).opacity(0.22),
+                                                          RubickTheme.hairline(scheme).opacity(0.8)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing),
+                                  lineWidth: 1)
+            )
+            .shadow(color: scheme == .dark ? Color.black.opacity(0.16) : Color.black.opacity(0.05),
+                    radius: 10, y: 4)
     }
 
     private var toggleStyle: some ToggleStyle { SettingsRowToggleStyle() }
 
+    // MARK: - 概览
+
     private var overviewPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                HStack(spacing: 12) {
-                    Text("概览").font(.system(size: 21, weight: .semibold))
-                    Circle().fill(RubickTheme.primary(scheme)).frame(width: 6, height: 6)
-                    Text("正在运行").font(.system(size: 12)).foregroundStyle(.secondary)
-                    Spacer()
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    RubickSectionHeader(zh: "常用操作", en: "Operations")
-                        .padding(.bottom, 10)
-                    overviewAction("剪贴板历史", action: .togglePanel) {
-                        SettingsController.shared.close()
-                        HistoryPanelController.shared.show(fromHotkey: true)
-                    }
-                    Divider().opacity(0.35)
-                    overviewAction("区域截图", action: .screenshot) {
-                        SettingsController.shared.close()
-                        CaptureController.shared.captureInteractive()
-                    }
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    RubickSectionHeader(zh: "系统权限", en: "Permissions")
-                        .padding(.bottom, 10)
-                    permissionRow("屏幕录制", allowed: screenAllowed, privacy: "Privacy_ScreenCapture")
-                    Divider().opacity(0.35)
-                    permissionRow("辅助功能", allowed: trusted, privacy: "Privacy_Accessibility")
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    RubickSectionHeader(zh: "启动", en: "Startup")
-                        .padding(.bottom, 10)
-                    HStack {
-                        Text("开机自动启动")
-                        Spacer()
-                        Toggle("开机自动启动", isOn: $autoLaunch).labelsHidden().toggleStyle(.switch)
-                    }
-                        .padding(.vertical, 12)
-                        .onChange(of: autoLaunch) { enabled in
-                            do {
-                                if enabled { try SMAppService.mainApp.register() }
-                                else { try SMAppService.mainApp.unregister() }
-                            } catch {
-                                autoLaunch = SMAppService.mainApp.status == .enabled
-                                Toast.shared.showFailure("无法更改开机启动：" + error.localizedDescription)
-                            }
-                        }
-                }
-            }
-            .font(.system(size: 14))
-            .padding(32)
+        VStack(alignment: .leading, spacing: 18) {
+            overviewHero
+            quickActionsSection
+            overviewStatusRow
         }
     }
 
-    private func overviewAction(_ title: String, action: HotkeyManager.Action,
-                                perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(HotkeyManager.shared.hotkeys[action]?.display ?? "")
-                    .font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(.tertiary)
-            }.frame(minHeight: 46).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-    }
-
-    private func permissionRow(_ title: String, allowed: Bool, privacy: String) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-            Spacer()
-            Text(allowed ? "已开启" : "待确认")
-                .font(.system(size: 12))
-                .foregroundStyle(allowed ? RubickTheme.primary(scheme) : .secondary)
-            Button("管理") {
-                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + privacy) {
-                    NSWorkspace.shared.open(url)
+    private var overviewHero: some View {
+        HStack(alignment: .center, spacing: 20) {
+            RubickEmblem(size: 88)
+                .shadow(color: RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.40 : 0.24),
+                        radius: 22, y: 8)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("拉比克")
+                    .font(RubickTheme.brandFont(30, .bold))
+                    .foregroundStyle(RubickTheme.onSurface(scheme))
+                Text("RUBICK · CLIPBOARD & CAPTURE")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .kerning(1.4)
+                    .foregroundStyle(RubickTheme.primary(scheme).opacity(0.85))
+                Text("剪贴板、截图、长截图与识别，都收进一个安静的控制台。")
+                    .font(.system(size: 13))
+                    .foregroundStyle(RubickTheme.muted(scheme))
+                HStack(spacing: 8) {
+                    heroBadge("v\(RubickBrand.displayVersion)")
+                    heroBadge(hideMenuBarIcon ? "菜单栏图标已隐藏" : "菜单栏常驻")
+                    heroBadge("本地优先")
                 }
-            }.buttonStyle(.link).font(.system(size: 12))
-        }.frame(minHeight: 46)
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(LinearGradient(colors: [RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.16 : 0.10),
+                                              RubickTheme.surfaceContainer(scheme)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [RubickTheme.primary(scheme).opacity(0.36),
+                                                      RubickTheme.hairline(scheme)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing),
+                              lineWidth: 1)
+        )
+        .shadow(color: scheme == .dark ? Color.black.opacity(0.18) : Color.black.opacity(0.06),
+                radius: 18, y: 6)
     }
 
-    // MARK: 通用
+    private var quickActionsSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            sectionLabel("快速入口", icon: "bolt.fill")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), spacing: 12)], spacing: 12) {
+                ForEach(Self.quickActions, id: \.title) { item in
+                    Button {
+                        runQuickAction(item.action)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Image(systemName: item.icon)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(RubickTheme.primary(scheme))
+                                    .frame(width: 32, height: 32)
+                                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.14 : 0.10)))
+                                Spacer()
+                                Text(HotkeyManager.shared.hotkeys[item.action]?.display ?? "")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(RubickTheme.muted(scheme))
+                            }
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(RubickTheme.onSurface(scheme))
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(RubickTheme.surfaceContainer(scheme)))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(RubickTheme.hairline(scheme).opacity(0.65), lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private struct QuickAction {
+        let title: String
+        let icon: String
+        let action: HotkeyManager.Action
+    }
+
+    private static let quickActions: [QuickAction] = [
+        .init(title: "剪贴板历史", icon: "clipboard", action: .togglePanel),
+        .init(title: "区域截图", icon: "viewfinder", action: .screenshot),
+        .init(title: "长截图", icon: "photo.on.rectangle.angled", action: .longScreenshot),
+        .init(title: "划图取字", icon: "text.viewfinder", action: .dragOCR),
+        .init(title: "划图翻译", icon: "translate", action: .dragTranslate),
+        .init(title: "延时截图", icon: "timer", action: .delayedScreenshot),
+    ]
+
+    private func runQuickAction(_ action: HotkeyManager.Action) {
+        SettingsController.shared.close()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            switch action {
+            case .togglePanel:
+                HistoryPanelController.shared.show(fromHotkey: true)
+            case .screenshot:
+                CaptureController.shared.captureInteractive()
+            case .longScreenshot:
+                CaptureController.shared.captureForLong()
+            case .dragOCR:
+                CaptureController.shared.captureForOCR()
+            case .dragTranslate:
+                CaptureController.shared.captureForTranslation()
+            case .delayedScreenshot:
+                CaptureController.shared.captureDelayed()
+            default:
+                break
+            }
+        }
+    }
+
+    private var overviewStatusRow: some View {
+        HStack(spacing: 12) {
+            overviewStatusTile(title: "辅助功能",
+                               status: trusted ? "已授权" : "待授权",
+                               icon: "cursorarrow.rays",
+                               tint: trusted ? RubickTheme.primary(scheme) : RubickTheme.warning(scheme))
+            overviewStatusTile(title: "屏幕录制",
+                               status: screenAllowed ? "已授权" : "待授权",
+                               icon: "rectangle.dashed",
+                               tint: screenAllowed ? RubickTheme.primary(scheme) : RubickTheme.warning(scheme))
+            overviewStatusTile(title: "菜单栏图标",
+                               status: hideMenuBarIcon ? "已隐藏" : "显示中",
+                               icon: "menubar.rectangle",
+                               tint: hideMenuBarIcon ? RubickTheme.muted(scheme) : RubickTheme.primary(scheme))
+        }
+    }
+
+    private func overviewStatusTile(title: String, status: String, icon: String, tint: Color) -> some View {
+        Button {
+            pane = .general
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(tint.opacity(scheme == .dark ? 0.14 : 0.10)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(RubickTheme.muted(scheme))
+                    Text(status)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(RubickTheme.onSurface(scheme))
+                }
+                Spacer(minLength: 0)
+                Circle().fill(tint).frame(width: 5, height: 5)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(RubickTheme.surfaceContainer(scheme)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(RubickTheme.hairline(scheme).opacity(0.55), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 通用
 
     private var generalPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                paneHeader("通用", subtitle: "启动与外观")
-                settingCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("触控板触觉反馈", isOn: $hapticsEnabled)
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        Text("展开夹子、移除记录或放入文件时轻触反馈，需要支持触觉反馈的触控板。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
+        VStack(alignment: .leading, spacing: 18) {
+            settingsGroup("菜单栏与启动", icon: "menubar.rectangle") {
+                VStack(spacing: 0) {
+                    settingsRow("隐藏菜单栏图标",
+                                detail: "隐藏后仍可用 \(openSettingsShortcut) 打开设置，或从启动台再次打开拉比克。",
+                                icon: "menubar.rectangle") {
+                        Toggle("", isOn: $hideMenuBarIcon)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
+                    }
+                    rowDivider
+                    settingsRow("开机自动启动", detail: "登录后在后台静默运行。", icon: "power") {
+                        Toggle("", isOn: $autoLaunch)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
+                            .onChange(of: autoLaunch) { enabled in
+                                do {
+                                    if enabled { try SMAppService.mainApp.register() }
+                                    else { try SMAppService.mainApp.unregister() }
+                                } catch {
+                                    autoLaunch = SMAppService.mainApp.status == .enabled
+                                    Toast.shared.showFailure("无法更改开机启动：" + error.localizedDescription)
+                                }
+                            }
                     }
                 }
-                settingCard {
-                    HStack {
-                        Text("外观").font(.system(size: 14))
-                        Spacer()
+            }
+            settingsGroup("外观", icon: "paintbrush") {
+                VStack(spacing: 0) {
+                    settingsRow("主题外观", detail: "跟随系统或固定浅色 / 深色。", icon: "circle.lefthalf.filled") {
                         RubickSegmented(titles: ["跟随系统", "浅色", "深色"],
                                         selection: Binding(get: {
                                             ["system", "light", "dark"].firstIndex(of: themeBinding.wrappedValue) ?? 0
                                         }, set: { themeBinding.wrappedValue = ["system", "light", "dark"][$0] }))
                             .frame(width: 220)
                     }
+                    rowDivider
+                    settingsRow("触控板触觉反馈", detail: "展开夹子、移除记录或放入文件时轻触反馈。",
+                                icon: "hand.tap") {
+                        Toggle("", isOn: $hapticsEnabled)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
+                    }
                 }
             }
-            .padding(28)
+            settingsGroup("系统权限", icon: "lock.shield") {
+                VStack(spacing: 0) {
+                    permissionRow("屏幕录制", detail: "用于框选截图、长截图与录屏。",
+                                  allowed: screenAllowed, privacy: "Privacy_ScreenCapture",
+                                  icon: "rectangle.dashed")
+                    rowDivider
+                    permissionRow("辅助功能", detail: "用于模拟粘贴与全局快捷键。",
+                                  allowed: trusted, privacy: "Privacy_Accessibility",
+                                  icon: "cursorarrow.rays")
+                }
+            }
+        }
+    }
+
+    private func permissionRow(_ title: String, detail: String, allowed: Bool,
+                               privacy: String, icon: String) -> some View {
+        settingsRow(title, detail: detail, icon: icon) {
+            HStack(spacing: 10) {
+                Text(allowed ? "已开启" : "待授权")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(allowed ? RubickTheme.primary(scheme) : RubickTheme.warning(scheme))
+                Button("管理") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + privacy) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(RubickTheme.emerald)
+            }
         }
     }
 
@@ -647,87 +1088,83 @@ struct SettingsView: View {
         )
     }
 
-    // MARK: 快捷键
+    // MARK: - 快捷键
 
     private var hotkeysPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                paneHeader("快捷键", subtitle: "所有快捷键均可自定义。点击「录制」后按下新组合键。")
-                // 录制冲突错误就地显示（交互规范 §5 表单错误第一条屏可见），点击横幅关闭
-                if let err = recorder.errorMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "xmark.octagon.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(RubickTheme.danger(scheme))
-                        Text(err)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(RubickTheme.danger(scheme))
-                            .lineLimit(2)
-                        Spacer()
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(RubickTheme.danger(scheme).opacity(0.6))
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                RubickSegmented(titles: HotkeyScope.allCases.map(\.rawValue),
+                                selection: Binding(get: {
+                                    HotkeyScope.allCases.firstIndex(of: hotkeyScope) ?? 0
+                                }, set: { hotkeyScope = HotkeyScope.allCases[$0] }))
+                    .frame(width: 326)
+                Spacer()
+                Button("全部恢复默认") {
+                    for action in HotkeyManager.Action.allCases {
+                        HotkeyManager.shared.reset(action)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 9).fill(RubickTheme.danger(scheme).opacity(0.10)))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(RubickTheme.danger(scheme).opacity(0.25), lineWidth: 1))
-                    .contentShape(Rectangle())
-                    .onTapGesture { recorder.errorMessage = nil }
+                    for action in PanelKeyConfig.PanelAction.allCases {
+                        PanelKeyConfig.shared.reset(action)
+                    }
+                    for action in AnnotateKeyConfig.Action.allCases {
+                        AnnotateKeyConfig.shared.reset(action)
+                    }
+                    recorder.stop()
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    RubickSectionHeader(zh: "全局快捷键", en: "Global")
-                    VStack(spacing: 0) {
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(RubickTheme.emerald)
+            }
+
+            if let err = recorder.errorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "xmark.octagon.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(RubickTheme.danger(scheme))
+                    Text(err)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(RubickTheme.danger(scheme))
+                        .lineLimit(2)
+                    Spacer()
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(RubickTheme.danger(scheme).opacity(0.6))
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 9).fill(RubickTheme.danger(scheme).opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(RubickTheme.danger(scheme).opacity(0.25), lineWidth: 1))
+                .contentShape(Rectangle())
+                .onTapGesture { recorder.errorMessage = nil }
+            }
+
+            settingsGroup(hotkeyScope.title, icon: "keyboard", subtitle: "点击「录制」后按下新组合键") {
+                VStack(spacing: 0) {
+                    switch hotkeyScope {
+                    case .global:
                         ForEach(HotkeyManager.Action.allCases, id: \.rawValue) { action in
                             globalRow(action)
-                            Divider().opacity(0.4)
+                            rowDivider
                         }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    RubickSectionHeader(zh: "面板内快捷键", en: "Panel")
-                    VStack(spacing: 0) {
+                    case .panel:
                         ForEach(PanelKeyConfig.PanelAction.allCases, id: \.rawValue) { action in
                             panelRow(action)
-                            Divider().opacity(0.4)
+                            rowDivider
                         }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    RubickSectionHeader(zh: "标注编辑器快捷键", en: "Annotate")
-                    VStack(spacing: 0) {
+                    case .annotate:
                         ForEach(AnnotateKeyConfig.Action.allCases, id: \.rawValue) { action in
                             annotateRow(action)
-                            Divider().opacity(0.4)
+                            rowDivider
                         }
                     }
-                    .background(RoundedRectangle(cornerRadius: 8).fill(RubickTheme.surfaceHigh(scheme)))
-                }
-                HStack {
-                    Spacer()
-                    Button("全部恢复默认") {
-                        for action in HotkeyManager.Action.allCases {
-                            HotkeyManager.shared.reset(action)
-                        }
-                        for action in PanelKeyConfig.PanelAction.allCases {
-                            PanelKeyConfig.shared.reset(action)
-                        }
-                        for action in AnnotateKeyConfig.Action.allCases {
-                            AnnotateKeyConfig.shared.reset(action)
-                        }
-                        recorder.stop()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .tint(RubickTheme.emerald)
                 }
             }
-            .padding(28)
+            Text("快捷键改动会立即生效并自动保存；录制中按 Esc 取消。")
+                .font(.system(size: 11.5))
+                .foregroundStyle(RubickTheme.muted(scheme))
+                .padding(.horizontal, 4)
         }
     }
-
 
     private func keyDisplay(_ text: String, recording: Bool) -> some View {
         Text(text)
@@ -744,23 +1181,22 @@ struct SettingsView: View {
         let hotkey = HotkeyManager.shared.hotkeys[action]!
         let isRec = recorder.target == .global(action)
         return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(actionLabel(action)).font(.system(size: 14))
-                Text("全局").font(.system(size: 10)).foregroundStyle(RubickTheme.muted(scheme))
-            }
+            Text(actionLabel(action))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(RubickTheme.onSurface(scheme))
             Spacer()
             keyDisplay(isRec ? "请按下新快捷键…" : hotkey.display, recording: isRec)
             Button(isRec ? "取消" : "录制") {
                 if isRec { recorder.stop() } else { recorder.start(.global(action)) }
             }
             .buttonStyle(.bordered).controlSize(.small).tint(RubickTheme.emerald)
-            Button("恢复默认") {
+            Button("恢复") {
                 HotkeyManager.shared.reset(action)
                 recorder.stop()
             }
             .buttonStyle(.bordered).controlSize(.small)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 2)
         .padding(.vertical, 7)
     }
 
@@ -768,23 +1204,22 @@ struct SettingsView: View {
         let key = PanelKeyConfig.shared.keys[action]!
         let isRec = recorder.target == .panel(action)
         return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(PanelKeyConfig.shared.label(action)).font(.system(size: 14))
-                Text("面板内").font(.system(size: 10)).foregroundStyle(RubickTheme.muted(scheme))
-            }
+            Text(PanelKeyConfig.shared.label(action))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(RubickTheme.onSurface(scheme))
             Spacer()
             keyDisplay(isRec ? "请按下新快捷键…" : key.display, recording: isRec)
             Button(isRec ? "取消" : "录制") {
                 if isRec { recorder.stop() } else { recorder.start(.panel(action)) }
             }
             .buttonStyle(.bordered).controlSize(.small).tint(RubickTheme.emerald)
-            Button("恢复默认") {
+            Button("恢复") {
                 PanelKeyConfig.shared.reset(action)
                 recorder.stop()
             }
             .buttonStyle(.bordered).controlSize(.small)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 2)
         .padding(.vertical, 7)
     }
 
@@ -792,348 +1227,184 @@ struct SettingsView: View {
         let key = AnnotateKeyConfig.shared.keys[action]!
         let isRec = recorder.target == .annotate(action)
         return HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(AnnotateKeyConfig.shared.label(action)).font(.system(size: 14))
-                Text("标注内").font(.system(size: 10)).foregroundStyle(RubickTheme.muted(scheme))
-            }
+            Text(AnnotateKeyConfig.shared.label(action))
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(RubickTheme.onSurface(scheme))
             Spacer()
             keyDisplay(isRec ? "请按下新快捷键…" : key.display, recording: isRec)
             Button(isRec ? "取消" : "录制") {
                 if isRec { recorder.stop() } else { recorder.start(.annotate(action)) }
             }
             .buttonStyle(.bordered).controlSize(.small).tint(RubickTheme.emerald)
-            Button("恢复默认") {
+            Button("恢复") {
                 AnnotateKeyConfig.shared.reset(action)
                 recorder.stop()
             }
             .buttonStyle(.bordered).controlSize(.small)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 2)
         .padding(.vertical, 7)
     }
 
     // MARK: 历史
 
-    // MARK: 随手夹 · 实时外观预览 + 悬挂画布交互（照 Stitch「偏好设置-外观」1:1）
+    // MARK: 随手夹 · 悬浮托盘预览
 
-    /// 蓝图网格 + 环境辉光 + 麻绳与拍立得卡实时预览
-    private var clotheslineLivePreview: some View {
+    private enum TrayPreviewKind { case image, file, text, brand }
+
+    private var trayPreview: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                RubickEmblem(size: 24)
+                Text("随手夹")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: RubickTheme.nsTitle(dark: true, alpha: 0.92)))
+                Spacer()
+            }
+            HStack(spacing: 10) {
+                trayPreviewCard(.image)
+                trayPreviewCard(.file)
+                trayPreviewCard(.text)
+                trayPreviewCard(.brand)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color(nsColor: RubickTheme.nsGlassFill(dark: true))))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(Color(nsColor: RubickTheme.nsGlassBorder(dark: true)), lineWidth: 1))
+    }
+
+    private func trayPreviewCard(_ kind: TrayPreviewKind) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(RubickTheme.panelBase(scheme))
-            Canvas { ctx, size in
-                let step: CGFloat = 16
-                // 蓝图网格双态（设计规范 §6：dark=white 2% / light=black 3%）
-                let gridColor: Color = scheme == .dark ? Color.white.opacity(0.02) : Color.black.opacity(0.03)
-                var y: CGFloat = 0
-                while y < size.height {
-                    ctx.stroke(Path { $0.move(to: .init(x: 0, y: y)); $0.addLine(to: .init(x: size.width, y: y)) },
-                               with: .color(gridColor), lineWidth: 1)
-                    y += step
+            switch kind {
+            case .image:
+                VStack(alignment: .leading, spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(RubickTheme.emerald.opacity(0.55)).frame(width: 48, height: 5)
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.16)).frame(width: 78, height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.12)).frame(width: 60, height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(RubickTheme.emerald.opacity(0.25)).frame(width: 70, height: 4)
                 }
-                var x: CGFloat = 0
-                while x < size.width {
-                    ctx.stroke(Path { $0.move(to: .init(x: x, y: 0)); $0.addLine(to: .init(x: x, y: size.height)) },
-                               with: .color(gridColor), lineWidth: 1)
-                    x += step
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+            case .file:
+                Image(systemName: "doc.fill")
+                    .font(.system(size: 27, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.72))
+            case .text:
+                VStack(alignment: .leading, spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.28)).frame(width: 76, height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.16)).frame(width: 92, height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white.opacity(0.12)).frame(width: 54, height: 4)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+            case .brand:
+                RubickEmblem(size: 34)
             }
-            RadialGradient(colors: [RubickTheme.primary(scheme).opacity(0.10), .clear],
-                           center: UnitPoint(x: 0.5, y: 0.35), startRadius: 10, endRadius: 280)
-            VStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Circle().fill(RubickTheme.emerald).frame(width: 5, height: 5)
-                    Text("实时外观预览 (LIVE PREVIEW)")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .kerning(0.8)
-                        .foregroundStyle(RubickTheme.muted(scheme))
-                    Spacer()
-                    Text("\(Int(ropeMaxWidth))% 宽度 · \(String(format: "%.1f", cardTilt))° 摇摆")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(RubickTheme.emerald.opacity(0.9))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(RubickTheme.emerald.opacity(0.08)))
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(RubickTheme.emerald.opacity(0.25), lineWidth: 0.8))
-                }
-                GeometryReader { geo in
-                    ZStack {
-                        // WP11.2 丝线：1.5pt 主色 hairline + glow + 两端 7pt 光点
-                        let w = geo.size.width, h = geo.size.height
-                        Path { p in
-                            p.move(to: CGPoint(x: w * 0.056, y: h * 0.34))
-                            p.addQuadCurve(to: CGPoint(x: w * 0.944, y: h * 0.34),
-                                           control: CGPoint(x: w * 0.5, y: h * 0.64))
-                        }
-                        .stroke(RubickTheme.primary(scheme).opacity(0.85), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                        Path { p in
-                            p.move(to: CGPoint(x: w * 0.056, y: h * 0.34))
-                            p.addQuadCurve(to: CGPoint(x: w * 0.944, y: h * 0.34),
-                                           control: CGPoint(x: w * 0.5, y: h * 0.64))
-                        }
-                        .stroke(RubickTheme.primary(scheme).opacity(0.2), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        ForEach([w * 0.056, w * 0.944], id: \.self) { px in
-                            Circle().fill(RubickTheme.primary(scheme))
-                                .frame(width: 7, height: 7)
-                                .shadow(color: RubickTheme.primary(scheme), radius: 5)
-                                .position(x: px, y: h * 0.34)
-                        }
-                        HStack(spacing: 24) {
-                            miniPolaroid(rotation: -cardTilt, clip: .chrome, caption: "Code.ts")
-                            miniPolaroid(rotation: cardTilt * 0.66, clip: .emerald, caption: "Preview #1", active: true)
-                            miniPolaroid(rotation: -cardTilt * 0.83, clip: .gold, caption: "Asset.png")
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-            }
-            .padding(13)
         }
-        .frame(height: 156)
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: cardTilt)
-        .animation(.easeOut(duration: 0.2), value: ropeMaxWidth)
-    }
-
-    private enum PreviewClip { case chrome, emerald, gold }
-
-    /// 拍立得缩样：夹子 + 相纸 + 图注，倾角跟随「卡片倾斜幅度」
-    private func miniPolaroid(rotation: Double, clip: PreviewClip, caption: String, active: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            Group {
-                switch clip {
-                case .chrome:
-                    RubickPhysical.clipChrome
-                case .emerald:
-                    RubickPhysical.clipEmerald
-                case .gold:
-                    RubickPhysical.clipBrass
-                }
-            }
-            .frame(width: 13, height: 15)
-            .clipShape(RoundedRectangle(cornerRadius: 2))
-            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.3), lineWidth: 0.8))
-            .overlay(Rectangle().fill(Color.black.opacity(0.55)).frame(width: 5, height: 1.6).offset(y: -4))
-            .shadow(color: .black.opacity(0.4), radius: 2, y: 1.5)
-            .zIndex(1)
-            .offset(y: 6)
-            VStack(spacing: 3) {
-                Group {
-                    if active {
-                        VStack(spacing: 3) {
-                            HStack {
-                                Circle().fill(RubickTheme.emerald).frame(width: 3.5, height: 3.5)
-                                Text("LIVE").font(.system(size: 5.5, design: .monospaced)).foregroundStyle(RubickTheme.emerald)
-                                Spacer()
-                            }
-                            RoundedRectangle(cornerRadius: 1).fill(RubickTheme.emerald.opacity(0.6)).frame(height: 4)
-                            RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.22)).frame(height: 2.5)
-                        }
-                    } else if caption == "Asset.png" {
-                        Image(systemName: "photo").font(.system(size: 12)).foregroundStyle(.white.opacity(0.35))
-                    } else {
-                        VStack(alignment: .leading, spacing: 3) {
-                            RoundedRectangle(cornerRadius: 1).fill(RubickTheme.emerald.opacity(0.4)).frame(height: 4)
-                            RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.16)).frame(width: 30, height: 2.5)
-                            RoundedRectangle(cornerRadius: 1).fill(Color.white.opacity(0.12)).frame(width: 20, height: 2.5)
-                        }
-                    }
-                }
-                .frame(width: active ? 58 : 48, height: active ? 42 : 36)
-                .background(RoundedRectangle(cornerRadius: 2).fill(Color(red: 0.067, green: 0.075, blue: 0.094)))
-                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Color.black.opacity(0.1), lineWidth: 0.6))
-                Text(caption)
-                    .font(.system(size: 7, design: .monospaced))
-                    .foregroundStyle(RubickPhysical.captionText)
-                    .lineLimit(1)
-            }
-            .padding(5)
-            .background(RoundedRectangle(cornerRadius: 3).fill(RubickPhysical.polaroidPaper))
-            .shadow(color: .black.opacity(0.55), radius: active ? 10 : 7, y: 5)
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(active ? RubickTheme.emerald.opacity(0.35) : .clear, lineWidth: 1))
-        }
-        .rotationEffect(.degrees(rotation))
-    }
-
-    /// 分组行：左（标题+mono 徽章+说明）右（控件）
-    private func canvasRow<Control: View>(badge: String, title: String, desc: String,
-                                          @ViewBuilder control: () -> Control) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(title).font(.system(size: 13, weight: .medium))
-                    Text(badge)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(RubickTheme.muted(scheme))
-                        .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.05)))
-                }
-                Text(desc).font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                    .frame(maxWidth: 350, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            control()
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .contentShape(Rectangle())
-    }
-
-    private func valueChip(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-            .foregroundStyle(RubickTheme.emerald)
-            .frame(width: 52)
-            .padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 6).fill(RubickTheme.surfaceHigh(scheme)))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8))
+        .frame(maxWidth: .infinity)
+        .frame(height: 76)
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.black.opacity(0.26)))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 
     private var canvasSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            clotheslineLivePreview
-            RubickSectionHeader(zh: "悬挂画布交互", en: "Canvas Dynamics")
-                .padding(.horizontal, 2)
-            VStack(spacing: 0) {
-                canvasRow(badge: "Haptic", title: "触觉反馈",
-                          desc: "拖拽卡片卡入吊绳夹具或释放吸附时，通过触控板触发精准震动反馈。") {
-                    Toggle("", isOn: $hapticsEnabled).labelsHidden().toggleStyle(toggleStyle).tint(RubickTheme.emerald)
+        settingsGroup("随手夹托盘", icon: "menubar.rectangle") {
+            VStack(alignment: .leading, spacing: 12) {
+                trayPreview
+                rowDivider
+                settingsRow("取空自动收起", detail: "最后一项被取用或移除后，托盘自动收起。",
+                            icon: "arrow.down.right.and.arrow.up.left") {
+                    Toggle("", isOn: $autoRetract)
+                        .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
                 }
-                Divider().opacity(0.5)
-                canvasRow(badge: "Auto Retract", title: "取空自动收绳",
-                          desc: "当最后一张截图卡片被移出或粘贴消费完毕后，自动收起麻绳并隐藏悬浮条。") {
-                    Toggle("", isOn: $autoRetract).labelsHidden().toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                }
-                Divider().opacity(0.5)
-                canvasRow(badge: "Global Hotkey", title: "呼出快捷键",
-                          desc: "随时唤醒屏幕悬挂板以便拖放新剪贴内容或快速回溯。") {
-                    Button {
+                rowDivider
+                settingsRow("唤起方式", detail: "拖动文件或文件夹时自动出现；\(HotkeyManager.shared.panelShortcutDisplay) 也可呼出。",
+                            icon: "keyboard") {
+                    Button("改快捷键") {
                         pane = .hotkeys
-                    } label: {
-                        HStack(spacing: 4) {
-                            ForEach(Array(HotkeyManager.shared.panelShortcutDisplay), id: \.self) { ch in
-                                Text(String(ch))
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(Color.white.opacity(0.85))
-                                    .padding(.horizontal, 6).padding(.vertical, 3)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color.primary.opacity(0.06)))
-                                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
-                            }
-                            Image(systemName: "pencil")
-                                .font(.system(size: 11))
-                                .foregroundStyle(RubickTheme.muted(scheme))
-                        }
                     }
-                    .buttonStyle(.plain)
-                }
-                Divider().opacity(0.5)
-                canvasRow(badge: "Max Span", title: "绳子最大宽度",
-                          desc: "悬挂绳横向跨度占当前屏幕分辨率宽度的百分比。") {
-                    HStack(spacing: 10) {
-                        Slider(value: $ropeMaxWidth, in: 30...95, step: 5)
-                            .frame(width: 150).tint(RubickTheme.emerald)
-                        valueChip("\(Int(ropeMaxWidth))%")
-                    }
-                }
-                Divider().opacity(0.5)
-                canvasRow(badge: "Tilt Randomness", title: "卡片倾斜幅度",
-                          desc: "拍立得相纸自然摆动的不规则倾角范围。") {
-                    HStack(spacing: 10) {
-                        Slider(value: $cardTilt, in: 0...10, step: 1)
-                            .frame(width: 150).tint(RubickTheme.emerald)
-                        valueChip("±\(Int(cardTilt))°")
-                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(RubickTheme.emerald)
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.03)))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
-            // 底部同步脚注
-            HStack(spacing: 5) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(RubickTheme.emerald)
-                Text("外观改动已即时同步至 macOS 系统常驻托盘")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(RubickTheme.muted(scheme))
-                Spacer()
-                Link(destination: URL(string: "https://github.com/EG-CN/Rubick-ClipboardTool#readme")!) {
-                    Text("帮助文档 ↗")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(RubickTheme.muted(scheme))
-                }
-            }
-            .padding(.top, 2)
         }
     }
 
     private var historyPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                paneHeader("剪贴板", subtitle: "面板、粘贴与历史记录")
-                settingCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("面板形态").font(.system(size: 14))
+        VStack(alignment: .leading, spacing: 18) {
+            settingsGroup("面板形态", icon: "rectangle.on.rectangle") {
+                VStack(spacing: 0) {
+                    settingsRow("显示形态", detail: "原生双栏 / 底部 Dock / 随手夹。",
+                                icon: "rectangle.on.rectangle") {
                         RubickSegmented(titles: ["原生", "Dock", "随手夹"],
                                         selection: Binding(get: {
                                             ["panel", "dock", "clothesline"].firstIndex(of: panelForm) ?? 0
                                         }, set: { panelForm = ["panel", "dock", "clothesline"][$0] }))
-                            .frame(width: 320)
-                        .onChange(of: panelForm) { _ in
-                            ClipboardPresentation.apply()   // 副作用保留；写值由 @AppStorage 承担
-                        }
-                        Toggle("记住面板呼出位置", isOn: $rememberPosition)
+                            .frame(width: 280)
+                            .onChange(of: panelForm) { _ in
+                                ClipboardPresentation.apply()
+                            }
+                    }
+                    rowDivider
+                    settingsRow("记住面板呼出位置", detail: "仅原生形态生效。",
+                                icon: "mappin.and.ellipse") {
+                        Toggle("", isOn: $rememberPosition)
                             .disabled(panelForm != "panel")
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        Text("原生：双栏历史；Dock：底部卡片；随手夹：拖文件到刘海触发，平时不留任何入口。\(HotkeyManager.shared.panelShortcutDisplay) 随时呼出。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
                     }
+                    Text("原生：双栏历史；Dock：底部卡片；随手夹：拖动文件自动出现，\(HotkeyManager.shared.panelShortcutDisplay) 也可呼出。")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(RubickTheme.muted(scheme))
+                        .padding(.bottom, 10)
                 }
+            }
 
-                // 随手夹区块（照 Stitch「偏好设置-外观」1:1：实时预览 + 悬挂画布交互分组）
+            if panelForm == "clothesline" {
                 canvasSection
-                settingCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("触发策略").font(.system(size: 13, weight: .medium))
-                        Text("随手夹：拖文件到刘海触发，平时不留任何入口。复制/截图不会自动触发，\(HotkeyManager.shared.panelShortcutDisplay) 随时调出。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                    }
-                }
-                settingCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle(panelForm == "panel" ? "双击条目后自动粘贴" : "单击卡片后自动粘贴", isOn: $pasteAuto)
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        Text("关闭后取用条目仅复制，需手动 ⌘V。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                    }
-                }
-                settingCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("粘贴后保持面板打开", isOn: $keepOpen)
-                            .disabled(panelForm == "clothesline")
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
+            }
 
-                        Text(panelForm == "clothesline" ? "照片墙取用后自动收起，拖拽取消时保持展开；点外部或按 Esc 也可收起。" : "开启后可连续粘贴多条，按 ⎋ 关闭；按住 ⌥ 点击条目可仅复制。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
+            settingsGroup("取用行为", icon: "hand.tap") {
+                VStack(spacing: 0) {
+                    settingsRow(panelForm == "panel" ? "双击条目后自动粘贴" : "单击卡片后自动粘贴",
+                                detail: "关闭后取用条目仅复制，需手动 ⌘V。",
+                                icon: "doc.on.clipboard") {
+                        Toggle("", isOn: $pasteAuto)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
+                    }
+                    rowDivider
+                    settingsRow("粘贴后保持面板打开",
+                                detail: panelForm == "clothesline"
+                                    ? "随手夹取用后自动收起，拖拽取消时保持展开。"
+                                    : "开启后可连续粘贴多条，按 ⎋ 关闭；按住 ⌥ 点击条目可仅复制。",
+                                icon: "pin") {
+                        Toggle("", isOn: $keepOpen)
+                            .disabled(panelForm == "clothesline")
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
                     }
                 }
-                settingCard {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Toggle("忽略密码管理器内容", isOn: $ignorePassword)
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
+            }
+
+            settingsGroup("隐私与记录", icon: "lock.shield") {
+                VStack(spacing: 0) {
+                    settingsRow("忽略密码管理器内容",
+                                detail: "识别 1Password 等复制内容的隐私标记，不入历史。",
+                                icon: "key.fill") {
+                        Toggle("", isOn: $ignorePassword)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
                             .onChange(of: ignorePassword) { newValue in
                                 ClipboardMonitor.shared.ignorePasswordManagers = newValue
                             }
-                        Text("识别 1Password 等复制内容的隐私标记，不入历史。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                     }
-                }
-                settingCard {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("保留记录数").font(.system(size: 14))
-                            Text("超出后按时间淘汰最旧条目。")
-                                .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                        }
-                        Spacer()
+                    rowDivider
+                    settingsRow("保留记录数", detail: "超出后按时间淘汰最旧条目。",
+                                icon: "tray.full") {
                         Picker("", selection: $limit) {
                             Text("50 条").tag(50)
                             Text("100 条").tag(100)
@@ -1146,13 +1417,9 @@ struct SettingsView: View {
                             store.limit = newValue
                         }
                     }
-                }
-                settingCard {
-                    HStack {
-                        Text("当前共 \(store.items.count) 条记录")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(RubickTheme.muted(scheme))
-                        Spacer()
+                    rowDivider
+                    settingsRow("清空剪贴板历史", detail: "当前共 \(store.items.count) 条记录。",
+                                icon: "trash") {
                         Button("清空历史…", role: .destructive) {
                             confirmClearHistory()
                         }
@@ -1161,159 +1428,151 @@ struct SettingsView: View {
                     }
                 }
             }
-            .padding(28)
         }
     }
 
     // MARK: 智能识别（v2.0）
 
     private var smartPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                paneHeader("识别与翻译", subtitle: "翻译与 OCR 均本地优先；大模型为可选增强。")
-                settingCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("翻译引擎").font(.system(size: 14))
-                            Spacer()
-                            RubickSegmented(titles: ["Apple 离线", "大模型"],
-                                            selection: Binding(get: {
-                                                ["apple", "llm"].firstIndex(of: translateEngine) ?? 0
-                                            }, set: { translateEngine = ["apple", "llm"][$0] }))
-                                .frame(width: 180)
-
-                        }
-                        HStack {
-                            Text("翻译方向").font(.system(size: 14))
-                            Spacer()
-                            Picker("", selection: $translateDirection) {
-                                Text(TranslateDirection.auto.label).tag(TranslateDirection.auto.rawValue)
-                                Text(TranslateDirection.zhToEn.label).tag(TranslateDirection.zhToEn.rawValue)
-                                Text(TranslateDirection.enToZh.label).tag(TranslateDirection.enToZh.rawValue)
+        VStack(alignment: .leading, spacing: 18) {
+            settingsGroup("OCR 识别", icon: "text.viewfinder") {
+                VStack(spacing: 0) {
+                    settingsRow("识别语言",
+                                detail: "OCR 由系统 Vision 引擎在本机完成，离线、免费、无次数限制。",
+                                icon: "textformat") {
+                        Picker("", selection: $ocrLang) {
+                            ForEach(OCRLanguage.allCases, id: \.rawValue) { l in
+                                Text(l.label).tag(l.rawValue)
                             }
-                            .pickerStyle(.menu)
-                            .frame(width: 180)
-
                         }
-                        Text("Apple 离线翻译完全免费、不上传；大模型翻译质量更高，需自行配置接口。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                    }
-                }
-                settingCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("大模型接口（OpenAI 兼容）")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        TextField("接口地址（如 https://api.xiaomimimo.com/v1）", text: $llmBaseURL)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
-
-                        TextField("模型名（如 mimo-v2.5）", text: $llmModel)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
-
-                        SecureField("API Key", text: $llmKey)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
-
-                        HStack {
-                            Text("Key 仅保存在本机 UserDefaults，不随历史同步。")
-                                .font(.system(size: 10)).foregroundStyle(RubickTheme.muted(scheme).opacity(0.8))
-                            Spacer()
-                            Button(llmTesting ? "测试中…" : "测试连接") {
-                                testLLM()
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .tint(RubickTheme.emerald)
-                            .disabled(llmTesting || llmBaseURL.isEmpty || llmModel.isEmpty || llmKey.isEmpty)
-                        }
-                    }
-                }
-                settingCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("OCR 识别语言").font(.system(size: 14))
-                            Spacer()
-                            Picker("", selection: $ocrLang) {
-                                ForEach(OCRLanguage.allCases, id: \.rawValue) { l in
-                                    Text(l.label).tag(l.rawValue)
-                                }
-                            }
-                            .pickerStyle(.menu)
-                            .frame(width: 150)
-                        }
-                        Text("OCR 由系统 Vision 引擎在本机完成，离线、免费、无次数限制。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
+                        .pickerStyle(.menu)
+                        .frame(width: 150)
                     }
                 }
             }
-            .padding(28)
+            settingsGroup("翻译", icon: "translate") {
+                VStack(spacing: 0) {
+                    settingsRow("翻译引擎",
+                                detail: "Apple 离线翻译免费且不上传；大模型翻译质量更高，需自行配置接口。",
+                                icon: "translate") {
+                        RubickSegmented(titles: ["Apple 离线", "大模型"],
+                                        selection: Binding(get: {
+                                            ["apple", "llm"].firstIndex(of: translateEngine) ?? 0
+                                        }, set: { translateEngine = ["apple", "llm"][$0] }))
+                            .frame(width: 180)
+                    }
+                    rowDivider
+                    settingsRow("翻译方向", detail: "自动识别方向，或固定中英互译。",
+                                icon: "arrow.left.arrow.right") {
+                        Picker("", selection: $translateDirection) {
+                            Text(TranslateDirection.auto.label).tag(TranslateDirection.auto.rawValue)
+                            Text(TranslateDirection.zhToEn.label).tag(TranslateDirection.zhToEn.rawValue)
+                            Text(TranslateDirection.enToZh.label).tag(TranslateDirection.enToZh.rawValue)
+                        }
+                        .pickerStyle(.menu)
+                        .frame(width: 180)
+                    }
+                }
+            }
+            settingsGroup("大模型接口", icon: "cpu", subtitle: "OpenAI 兼容") {
+                VStack(alignment: .leading, spacing: 9) {
+                    TextField("接口地址（如 https://api.xiaomimimo.com/v1）", text: $llmBaseURL)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                    TextField("模型名（如 mimo-v2.5）", text: $llmModel)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                    SecureField("API Key", text: $llmKey)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                    HStack {
+                        Text("Key 仅保存在本机 UserDefaults，不随历史同步。")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(RubickTheme.muted(scheme).opacity(0.85))
+                        Spacer()
+                        Button(llmTesting ? "测试中…" : "测试连接") {
+                            testLLM()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(RubickTheme.emerald)
+                        .disabled(llmTesting || llmBaseURL.isEmpty || llmModel.isEmpty || llmKey.isEmpty)
+                    }
+                }
+            }
         }
     }
 
     private var capturePane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                paneHeader("截图与钉图", subtitle: "框选、标注与悬浮贴图")
-                settingCard {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle("窗口吸附", isOn: $snapOn)
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        Text("悬停识别窗口，单击选中窗口范围，也可拖动框选。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                        HStack {
-                            Text("吸附阈值").font(.system(size: 14))
-                            Spacer()
+        VStack(alignment: .leading, spacing: 18) {
+            settingsGroup("截图", icon: "camera.viewfinder") {
+                VStack(spacing: 0) {
+                    settingsRow("截图模式", detail: "自动与自绘模式使用拉比克原地标注；系统框选仅主动选择时启用。",
+                                icon: "camera.viewfinder") {
+                        RubickSegmented(titles: ["自动", "自绘选框", "系统框选"],
+                                        selection: Binding(get: {
+                                            ["auto", "custom", "system"].firstIndex(of: captureMode) ?? 0
+                                        }, set: { captureMode = ["auto", "custom", "system"][$0] }))
+                            .frame(width: 220)
+                    }
+                    rowDivider
+                    settingsRow("延时截图", detail: "按下快捷键后延迟截取。",
+                                icon: "timer") {
+                        RubickSegmented(titles: ["1 秒", "3 秒", "5 秒", "10 秒"],
+                                        selection: Binding(get: {
+                                            [1, 3, 5, 10].firstIndex(of: delaySeconds) ?? 1
+                                        }, set: { delaySeconds = [1, 3, 5, 10][$0] }))
+                            .frame(width: 220)
+                    }
+                    rowDivider
+                    settingsRow("窗口吸附", detail: "悬停识别窗口，单击选中窗口范围，也可拖动框选。",
+                                icon: "rectangle.and.hand.point.up.left") {
+                        Toggle("", isOn: $snapOn)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
+                    }
+                    rowDivider
+                    settingsRow("吸附阈值", detail: "距离窗口边缘多少 pt 内自动吸附。",
+                                icon: "ruler") {
+                        HStack(spacing: 10) {
                             Slider(value: $snapThreshold, in: 2...16, step: 1)
                                 .frame(width: 180)
-
+                                .disabled(!snapOn)
+                                .tint(RubickTheme.emerald)
                             Text("\(Int(snapThreshold)) pt")
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(RubickTheme.muted(scheme))
-                                .frame(width: 40)
+                                .frame(width: 42)
                         }
-                        HStack {
-                            Text("截图模式").font(.system(size: 14))
-                            Spacer()
-                            RubickSegmented(titles: ["自动", "自绘选框", "系统框选"],
-                                            selection: Binding(get: {
-                                                ["auto", "custom", "system"].firstIndex(of: captureMode) ?? 0
-                                            }, set: { captureMode = ["auto", "custom", "system"][$0] }))
-                                .frame(width: 220)
-
-                        }
-                        Text("自动与自绘模式使用拉比克原地标注；系统框选仅在主动选择时启用。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                        HStack {
-                            Text("延时截图").font(.system(size: 14))
-                            Spacer()
-                            RubickSegmented(titles: ["1 秒", "3 秒", "5 秒", "10 秒"],
-                                            selection: Binding(get: {
-                                                [1, 3, 5, 10].firstIndex(of: delaySeconds) ?? 1
-                                            }, set: { delaySeconds = [1, 3, 5, 10][$0] }))
-                                .frame(width: 220)
-
-                        }
-                        Toggle("长截图（滚动拼接）", isOn: $longShot)
-                            .toggleStyle(toggleStyle).tint(RubickTheme.emerald)
-                        Text("⌘⇧L 触发；框选后滚动滚轮拼接，控制条方向按钮可切换自动滚动。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
-                        HStack {
-                            Text("贴图默认大小").font(.system(size: 14))
-                            Spacer()
-                            Slider(value: $pinScale, in: 0.25...2.0, step: 0.05)
-                                .frame(width: 180)
-                            Text("\(Int(pinScale * 100))%")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(RubickTheme.muted(scheme))
-                                .frame(width: 40)
-                        }
-                        Text("钉图按截图原始尺寸的这个比例显示（默认 70%），钉住后可滚轮/捏合继续缩放。")
-                            .font(.system(size: 12)).foregroundStyle(RubickTheme.muted(scheme))
                     }
                 }
             }
-            .padding(28)
+            settingsGroup("长截图", icon: "photo.on.rectangle.angled") {
+                VStack(spacing: 0) {
+                    settingsRow("开启长截图",
+                                detail: "⌘⇧L 触发；框选后滚动滚轮拼接，控制条方向按钮可切换自动滚动。",
+                                icon: "arrow.up.arrow.down") {
+                        Toggle("", isOn: $longShot)
+                            .labelsHidden().toggleStyle(.switch).tint(RubickTheme.emerald)
+                    }
+                }
+            }
+            settingsGroup("贴图", icon: "pin") {
+                VStack(spacing: 0) {
+                    settingsRow("贴图默认大小",
+                                detail: "钉图按截图原始尺寸的这个比例显示（默认 70%），钉住后可滚轮 / 捏合继续缩放。",
+                                icon: "pin") {
+                        HStack(spacing: 10) {
+                            Slider(value: $pinScale, in: 0.25...2.0, step: 0.05)
+                                .frame(width: 180)
+                                .tint(RubickTheme.emerald)
+                            Text("\(Int(pinScale * 100))%")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(RubickTheme.muted(scheme))
+                                .frame(width: 42)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1342,27 +1601,71 @@ struct SettingsView: View {
     // MARK: 关于
 
     private var aboutPane: some View {
-        VStack(spacing: 10) {
-            brandEmblem(72)
-                .padding(.top, 40)
-            Text("拉比克").font(RubickTheme.brandFont(17, .bold))
-            Text("Rubick · 剪贴板与截图")
-                .font(.system(size: 10.5, weight: .medium))
-                .tracking(1.2)
-                .textCase(.uppercase)
-                .foregroundStyle(RubickTheme.primary(scheme).opacity(0.85))
-            Text("版本 \(RubickBrand.displayVersion)")
-                .font(.system(size: 11))
-                .foregroundStyle(RubickTheme.muted(scheme))
-            Text("菜单栏常驻的剪贴板历史与截图钉图工具。\n剪贴板历史保存在本机。")
-                .font(.system(size: 11.5))
-                .foregroundStyle(RubickTheme.muted(scheme))
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .padding(.top, 8)
-            Spacer()
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 11) {
+                RubickEmblem(size: 96)
+                    .shadow(color: RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.40 : 0.24),
+                            radius: 22, y: 8)
+                Text("拉比克")
+                    .font(RubickTheme.brandFont(28, .bold))
+                    .foregroundStyle(RubickTheme.onSurface(scheme))
+                Text("RUBICK · CLIPBOARD & CAPTURE")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .kerning(1.4)
+                    .foregroundStyle(RubickTheme.primary(scheme).opacity(0.85))
+                Text("版本 \(RubickBrand.displayVersion)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(RubickTheme.muted(scheme))
+                Text("菜单栏常驻的剪贴板历史、截图与识别工具。\n剪贴板历史与设置都保存在本机。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(RubickTheme.muted(scheme))
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+            .padding(.horizontal, 20)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(LinearGradient(colors: [RubickTheme.primary(scheme).opacity(scheme == .dark ? 0.14 : 0.09),
+                                                  RubickTheme.surfaceContainer(scheme)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+            )
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [RubickTheme.primary(scheme).opacity(0.32),
+                                                      RubickTheme.hairline(scheme)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing),
+                              lineWidth: 1))
+
+            settingsGroup("项目与帮助", icon: "link") {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("使用说明与更新")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(RubickTheme.onSurface(scheme))
+                        Text("GitHub · EG-CN/Rubick-ClipboardTool")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(RubickTheme.muted(scheme))
+                    }
+                    Spacer()
+                    if let url = URL(string: "https://github.com/EG-CN/Rubick-ClipboardTool#readme") {
+                        Link(destination: url) {
+                            Label("打开", systemImage: "arrow.up.right.square")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(RubickTheme.emerald)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Text("Swift · SwiftUI · AppKit · 本地优先")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(RubickTheme.muted(scheme).opacity(0.7))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
         }
-        .frame(maxWidth: .infinity)
     }
 }
 

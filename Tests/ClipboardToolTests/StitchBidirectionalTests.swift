@@ -81,4 +81,28 @@ final class StitchBidirectionalTests: XCTestCase {
         XCTAssertEqual(StitchEngine.scrollOffset(prev: a, next: b, maxSearch: 100, direction: .up), -20)
         XCTAssertEqual(StitchEngine.scrollOffset(prev: b, next: a, maxSearch: 100), 20)
     }
+
+    /// 真实窗口的大吸顶栏（标题栏+标签栏）比旧锚带(40..70)更高：
+    /// 固定栏会一直“匹配到 0”，但如果拿它当锚点，页面滚动就永远检测不到。
+    func testAlignmentFindsScrollBelowLargeFixedHeader() {
+        func withFixedHeader(_ base: CGImage, height: Int = 120) -> CGImage {
+            let w = base.width, h = base.height
+            let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(base, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.setFillColor(CGColor(gray: 0.1, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: h - height, width: w, height: height))
+            return ctx.makeImage()!
+        }
+        let downPrev = StitchEngine.Sampler(image: withFixedHeader(makeStriped(shift: 0)))!
+        let downNext = StitchEngine.Sampler(image: withFixedHeader(makeStriped(shift: 45)))!
+        XCTAssertEqual(StitchEngine.scrollOffset(prev: downPrev, next: downNext, maxSearch: 100), 45,
+                       "固定标题栏下的内容滚动应被识别")
+
+        let upPrev = StitchEngine.Sampler(image: withFixedHeader(makeStriped(shift: 0)))!
+        let upNext = StitchEngine.Sampler(image: withFixedHeader(makeStriped(shift: -45)))!
+        XCTAssertEqual(StitchEngine.scrollOffset(prev: upPrev, next: upNext, maxSearch: 100, direction: .up), -45,
+                       "向上回滚经过固定标题栏也应正确对齐")
+    }
 }

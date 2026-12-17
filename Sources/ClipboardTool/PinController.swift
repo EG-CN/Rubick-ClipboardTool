@@ -129,6 +129,11 @@ final class PinController {
             return !(point.x > size.width - 40 && point.y < 96)
         }
         model.currentImage = image
+        model.onPassThroughChange = { [weak self, weak panel] enabled in
+            panel?.ignoresMouseEvents = enabled
+            self?.refreshPinManager()
+            if enabled { Toast.shared.show("已开启鼠标穿透 · ⌥⌘P 可恢复全部贴图") }
+        }
         modelsByPanel[panel] = model
         ensureInteractionMonitors()
 
@@ -150,6 +155,7 @@ final class PinController {
         panel.setFrameOrigin(origin ?? defaultOrigin())
         panel.orderFrontRegardless()
         pins.append(panel)
+        refreshPinManager()
         return panel
     }
 
@@ -174,6 +180,7 @@ final class PinController {
             self.modelsByPanel[panel] = model
             self.ensureInteractionMonitors()
             panel.orderFrontRegardless()
+            self.refreshPinManager()
         }
         Toast.shared.show("已关闭贴图", duration: 5, action: ToastAction(title: "撤销", handler: undo))
         return undo
@@ -186,6 +193,7 @@ final class PinController {
         modelsByPanel[panel] = nil
         if wasVisible { Toast.shared.show("已取消钉图") }
         teardownMonitorsIfIdle()
+        refreshPinManager()
     }
 
     func unpinAll() {
@@ -193,6 +201,59 @@ final class PinController {
         pins.removeAll()
         modelsByPanel.removeAll()
         teardownMonitorsIfIdle()
+        refreshPinManager()
+    }
+
+    // MARK: 贴图增强（穿透 / 管理面板）
+
+    /// 恢复全部鼠标穿透（穿透态无法右键，必须留一个全局出口）。
+    func disableAllPassThrough() {
+        let targets = modelsByPanel.values.filter { $0.passThrough }
+        targets.forEach { $0.passThrough = false }
+        refreshPinManager()
+        Toast.shared.show(targets.isEmpty ? "当前没有穿透中的贴图" : "已恢复 \(targets.count) 张贴图")
+    }
+
+    /// 管理面板的显隐切换（隐藏后仍保留贴图，便于找回）。
+    func toggleVisibility(_ panel: NSPanel) {
+        if panel.isVisible { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+        refreshPinManager()
+    }
+
+    private var managerWindow: NSPanel?
+    private let managerModel = PinManagerModel()
+
+    func showManager() {
+        refreshPinManager()
+        if managerWindow == nil {
+            let panel = KeyablePanel(contentRect: NSRect(x: 0, y: 0, width: 392, height: 440),
+                                     styleMask: [.titled, .closable, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+            panel.title = "管理贴图"
+            panel.isReleasedWhenClosed = false
+            panel.level = .floating
+            panel.hidesOnDeactivate = false
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.contentView = NSHostingView(rootView: PinManagerView(model: managerModel))
+            panel.center()
+            managerWindow = panel
+        }
+        refreshPinManager()
+        NSApp.activate(ignoringOtherApps: true)
+        managerWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func hideManager() { managerWindow?.orderOut(nil) }
+
+    func refreshPinManager() {
+        guard managerWindow != nil else { return }
+        managerModel.rows = pins.enumerated().compactMap { index, panel in
+            guard let model = modelsByPanel[panel] else { return nil }
+            let image = model.currentImage ?? model.image ?? NSImage()
+            return PinManagerModel.Row(id: ObjectIdentifier(panel), panel: panel, index: index + 1,
+                                       thumbnail: image, visible: panel.isVisible,
+                                       passThrough: model.passThrough, angle: model.angle)
+        }
     }
 
     private func teardownMonitorsIfIdle() {
@@ -234,6 +295,34 @@ final class PinModel: ObservableObject {
     /// 内容尺寸变化 → 调整贴图窗口（挂在 class 上保证闭包可达；struct 上赋值会被拷贝吞掉）
     var onResize: ((CGSize) -> Void)?
     var edgeResizeFrame: CGRect?
+    /// 鼠标穿透：贴图不拦截点击（右键菜单不可达，靠全局热键/管理面板恢复）
+    @Published var passThrough = false {
+        didSet { onPassThroughChange?(passThrough) }
+    }
+    var onPassThroughChange: ((Bool) -> Void)?
+    /// 旋转角度（90° 递增）
+    @Published var angle: CGFloat = 0
+}
+
+/// 贴图旋转后的视图坐标 → 未旋转图片坐标（OCR 划选反变换，SwiftUI 左上原点）。
+enum PinOCRGeometry {
+    static func unrotatedLocalRect(_ rect: CGRect, angle: CGFloat, baseSize: CGSize, rotatedSize: CGSize) -> CGRect {
+        if angle.truncatingRemainder(dividingBy: 360) == 0 { return rect }
+        let center = CGPoint(x: rotatedSize.width / 2, y: rotatedSize.height / 2)
+        let radians = -angle * .pi / 180
+        let cosA = cos(radians), sinA = sin(radians)
+        let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                       CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
+        let mapped = corners.map { p -> CGPoint in
+            let dx = p.x - center.x, dy = p.y - center.y
+            return CGPoint(x: dx * cosA - dy * sinA + baseSize.width / 2,
+                           y: dx * sinA + dy * cosA + baseSize.height / 2)
+        }
+        let xs = mapped.map(\.x), ys = mapped.map(\.y)
+        return CGRect(x: xs.min() ?? 0, y: ys.min() ?? 0,
+                      width: (xs.max() ?? 0) - (xs.min() ?? 0),
+                      height: (ys.max() ?? 0) - (ys.min() ?? 0))
+    }
 }
 
 /// 贴图交互宿主：滚轮/捏合缩放、原生拖拽、双击关闭。
@@ -288,6 +377,16 @@ struct PinImageView: View {
 
     /// 当前生效图（标注完成后被原位替换）
     private var displayImage: NSImage { model.image ?? image }
+    /// 缩放后的未旋转内容尺寸
+    private var baseSize: CGSize {
+        CGSize(width: displayImage.size.width * fitScale * model.zoom,
+               height: displayImage.size.height * fitScale * model.zoom)
+    }
+    /// 旋转后的包围盒（90° 奇数倍时宽高互换）
+    private var rotatedSize: CGSize {
+        let quarter = Int((model.angle / 90).rounded()) & 1
+        return quarter == 1 ? CGSize(width: baseSize.height, height: baseSize.width) : baseSize
+    }
 
     var body: some View {
         // Snipaste 式裸图贴图：贴图 = 图片本身 + 发丝线 + 投影；无标题栏、无氛围光、无内衬底
@@ -295,8 +394,8 @@ struct PinImageView: View {
             Image(nsImage: displayImage)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: displayImage.size.width * fitScale * model.zoom,
-                       height: displayImage.size.height * fitScale * model.zoom)
+                .frame(width: baseSize.width, height: baseSize.height)
+                .rotationEffect(.degrees(model.angle))
                 .opacity(model.opacity)
             if model.ocrMode {
                 OCRPinOverlay { rect in
@@ -307,10 +406,19 @@ struct PinImageView: View {
                 }
             }
         }
+        .frame(width: rotatedSize.width, height: rotatedSize.height)
         .overlay(
             Rectangle().strokeBorder(hovering ? RubickTheme.primary(scheme) : Color.primary.opacity(0.25),
                                      lineWidth: 1)
         )
+        .overlay {
+            if model.passThrough {
+                Rectangle()
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .foregroundStyle(RubickTheme.primary(scheme))
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .topLeading) {
             // ✦ 徽记：贴图上唯一的品牌符号（奥术纸墨语言）
             RubickEmblem(size: 10)
@@ -331,6 +439,11 @@ struct PinImageView: View {
         .contextMenu {
             Button("标注…") { annotateInPlace() }
             Button("识别文字…") { model.ocrMode = true }
+            Button("旋转 90°") { rotateQuarter() }
+            Button(model.passThrough ? "取消鼠标穿透" : "鼠标穿透") {
+                model.passThrough.toggle()
+            }
+            Button("管理贴图…") { PinController.shared.showManager() }
             Button("复制图片") { writeImageToPasteboard(displayImage) }
             Button("另存为 PNG…") { saveImageAsPng(displayImage) }
             Divider()
@@ -372,12 +485,24 @@ struct PinImageView: View {
         .onChange(of: model.zoom) { _ in
             model.onResize?(contentSize())
         }
+        .onChange(of: model.angle) { _ in
+            model.edgeResizeFrame = nil
+            model.onResize?(contentSize())
+        }
+        .onChange(of: model.passThrough) { enabled in
+            // 穿透后收不到 mouseExited：主动收起悬停条/划选层，避免残留覆盖画面。
+            if enabled { hovering = false; model.ocrMode = false }
+        }
         .animation(.easeOut(duration: 0.15), value: hovering)
+    }
+
+    private func rotateQuarter() {
+        model.angle = (model.angle + 90).truncatingRemainder(dividingBy: 360)
     }
 
     /// 贴图原位标注：打开标注编辑器，确认后用产物替换贴图内容
     private func annotateInPlace() {
-        AnnotationController.shared.show(image: displayImage) { result in
+        AnnotationController.shared.show(image: displayImage, beautify: false) { result in
             model.image = result
             model.currentImage = result
             model.imageToken += 1
@@ -395,8 +520,10 @@ struct PinImageView: View {
         let pixelScale = CGFloat(cg.width) / max(displayImage.size.width, 1)
         let rectInPixels: CGRect?
         if let r = displayRect {
-            let inPoints = CGRect(x: r.minX / displayScale, y: r.minY / displayScale,
-                                  width: r.width / displayScale, height: r.height / displayScale)
+            let local = PinOCRGeometry.unrotatedLocalRect(r, angle: model.angle,
+                                                          baseSize: baseSize, rotatedSize: rotatedSize)
+            let inPoints = CGRect(x: local.minX / displayScale, y: local.minY / displayScale,
+                                  width: local.width / displayScale, height: local.height / displayScale)
             rectInPixels = CGRect(x: inPoints.minX * pixelScale, y: inPoints.minY * pixelScale,
                                   width: inPoints.width * pixelScale, height: inPoints.height * pixelScale)
         } else {
@@ -436,9 +563,8 @@ struct PinImageView: View {
     private func contentSize() -> CGSize {
         // 裸图模式：窗口尺寸 = 图片尺寸 + 描边余量（无标题栏/内衬/氛围光空间）
         let borderAllowance: CGFloat = 2
-        let imgW = displayImage.size.width * fitScale * model.zoom
-        let imgH = displayImage.size.height * fitScale * model.zoom
-        return CGSize(width: imgW + borderAllowance, height: imgH + borderAllowance)
+        return CGSize(width: rotatedSize.width + borderAllowance,
+                      height: rotatedSize.height + borderAllowance)
     }
 }
 
@@ -507,5 +633,100 @@ struct OCRPinOverlay: View {
         guard let a = start, let b = current else { return nil }
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y),
                       width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+}
+
+// MARK: - 贴图管理面板
+
+final class PinManagerModel: ObservableObject {
+    struct Row: Identifiable {
+        let id: ObjectIdentifier
+        let panel: NSPanel
+        let index: Int
+        let thumbnail: NSImage
+        let visible: Bool
+        let passThrough: Bool
+        let angle: CGFloat
+    }
+
+    @Published var rows: [Row] = []
+}
+
+struct PinManagerView: View {
+    @ObservedObject var model: PinManagerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "pin.on.pin")
+                Text("管理贴图").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if !model.rows.isEmpty {
+                    Button("关闭全部", role: .destructive) {
+                        PinController.shared.unpinAll()
+                    }
+                    .controlSize(.small)
+                }
+            }
+            if model.rows.isEmpty {
+                Spacer()
+                Text("当前没有贴图").foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(model.rows) { row in rowView(row) }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(14)
+        .frame(width: 392, height: 440)
+    }
+
+    private func rowView(_ row: PinManagerModel.Row) -> some View {
+        HStack(spacing: 10) {
+            Image(nsImage: row.thumbnail)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: 64, height: 48)
+                .background(RoundedRectangle(cornerRadius: 6).fill(.black.opacity(0.25)))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 3) {
+                Text("贴图 \(row.index)")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(Int(row.thumbnail.size.width))×\(Int(row.thumbnail.size.height))"
+                     + (row.angle.truncatingRemainder(dividingBy: 360) == 0 ? "" : " · \(Int(row.angle.truncatingRemainder(dividingBy: 360)))°"))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Text((row.visible ? "显示中" : "已隐藏") + (row.passThrough ? " · 鼠标穿透" : ""))
+                    .font(.system(size: 10))
+                    .foregroundStyle(row.passThrough ? RubickTheme.emeraldBright : .secondary)
+            }
+            Spacer(minLength: 4)
+            VStack(spacing: 4) {
+                Button(row.visible ? "隐藏" : "显示") {
+                    PinController.shared.toggleVisibility(row.panel)
+                }
+                Button(row.passThrough ? "取消穿透" : "穿透") {
+                    if let pin = PinController.shared.modelsByPanel[row.panel] {
+                        pin.passThrough.toggle()
+                    }
+                }
+            }
+            .controlSize(.small)
+            Button {
+                PinController.shared.close(row.panel)
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .controlSize(.small)
+            .help("关闭这张贴图")
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
     }
 }

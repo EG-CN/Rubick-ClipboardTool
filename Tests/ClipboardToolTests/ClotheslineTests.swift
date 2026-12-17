@@ -13,15 +13,27 @@ struct ClotheslineTests {
         #expect(!panel.canBecomeKey && !panel.canBecomeMain)
         #expect(panel.styleMask.contains(.nonactivatingPanel))
     }
-    @Test func ropePanelCentersOnEachDisplayAndStaysInsideVisibleArea() {
+    @Test func traySpansEachDisplayAndKeepsFixedHeight() {
         for screen in [CGRect(x: 0, y: 0, width: 1512, height: 982), CGRect(x: -2560, y: -300, width: 2560, height: 1440), CGRect(x: 200, y: 982, width: 1080, height: 1920)] {
             let visible = CGRect(x: screen.minX, y: screen.minY + 40, width: screen.width, height: screen.height - 78)
             let frame = ClotheslineLayout.frame(screen: screen, visible: visible, expanded: true)
             #expect(visible.contains(frame))
             #expect(frame.maxY < visible.maxY)
             #expect(frame.midX == visible.midX)
-            #expect(abs(frame.width - max(560, visible.width * 0.6)) < 0.5)
+            #expect(abs(frame.width - visible.width) < 0.5)
+            #expect(frame.height == ClotheslineLayout.trayHeight)
+            // 托盘没有收起态：隐藏只是 orderOut，不改变窗口尺寸。
+            let hidden = ClotheslineLayout.frame(screen: screen, visible: visible, expanded: false)
+            #expect(hidden == frame)
         }
+    }
+
+    @Test func trayCardsGrowWithScreenWidthButHeightStaysFixed() {
+        let narrow = ClotheslineLayout.cardSize(for: 1280)
+        let wide = ClotheslineLayout.cardSize(for: 2560)
+        #expect(narrow.height == ClotheslineLayout.cardHeight)
+        #expect(wide.height == ClotheslineLayout.cardHeight)
+        #expect(wide.width > narrow.width)
     }
     @Test func continuousRailKeepsOrderAndClampsScrollOffset() {
         let sizes = (0..<51).map { CGSize(width: $0 % 2 == 0 ? 164 : 320, height: 250) }

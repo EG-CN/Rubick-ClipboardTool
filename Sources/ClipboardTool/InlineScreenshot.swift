@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 // All geometry stays in the frozen scene, in AppKit points (bottom-left origin).
@@ -268,6 +269,10 @@ final class InlineScreenshotController {
                 self.close(restoreFocus: false)
                 LongScreenshot.shared.start(rect: rect)
             }
+            canvas.onMultiWindow = { [weak self, weak canvas] rects in
+                guard let canvas else { return }
+                self?.openMultiWindow(rects, from: canvas)
+            }
             canvas.onWillInteract = { [weak self, weak canvas] in
                 guard let self, let canvas else { return }
                 for peer in self.canvases where peer !== canvas { peer.commitEditing() }
@@ -304,6 +309,7 @@ final class InlineScreenshotController {
     }
     func close(restoreFocus: Bool) {
         FileTrace.log("overlay.close restore=\(restoreFocus) callstack=\(Thread.callStackSymbols.prefix(6).joined(separator: " | "))")
+        for canvas in canvases { canvas.dismissTransientPanels() }
         for panel in windows { panel.orderOut(nil) }
         windows.removeAll(); canvases.removeAll(); activeCanvas = nil
         ActivationPolicyKeeper.shared.release("inlineScreenshot")
@@ -311,11 +317,44 @@ final class InlineScreenshotController {
         previousApp = nil
         if restoreFocus { ClotheslineController.shared.resumeAfterCapture() }
     }
+
+    /// 多窗口拼接：深色底合成所选窗口 → 关闭覆盖层 → 回到标注编辑器。
+    private func openMultiWindow(_ rects: [CGRect], from canvas: InlineScreenshotCanvas) {
+        let scene = CGRect(origin: .zero, size: canvas.image.size)
+        let clipped = rects.map { $0.intersection(scene) }.filter { $0.width >= 1 && $0.height >= 1 }
+        guard let first = clipped.first,
+              let composed = ImageCompose.stitchWindows(image: canvas.image, rects: clipped) else {
+            canvas.showMessage("窗口拼接失败，请重试")
+            return
+        }
+        let union = clipped.dropFirst().reduce(first) { $0.union($1) }.integral
+        let global = CGRect(x: union.minX + canvas.union.minX,
+                            y: union.minY + canvas.union.minY,
+                            width: union.width, height: union.height)
+        close(restoreFocus: true)
+        NSApp.activate(ignoringOtherApps: true)
+        AnnotationController.shared.show(image: composed, at: global) { result in
+            guard let png = result.pngData() else {
+                Toast.shared.showFailure("拼接结果无法导出")
+                return
+            }
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setData(png, forType: .png)
+            ClipboardMonitor.shared.acknowledgeCurrentWrite()
+            HistoryStore.shared.addImageData(png)
+            Toast.shared.show("多窗口已拼接 · \(Int(composed.size.width))×\(Int(composed.size.height))")
+        }
+    }
     private func output(_ action: InlineScreenshotCanvas.Output) {
         guard let canvas = activeCanvas, let panel = canvas.window else { return }
         for peer in canvases { peer.commitEditing() }
         guard canvas.notesFitSelection else { canvas.showMessage("说明超出选区，请移动说明或扩大选区"); return }
-        guard let image = InlineScreenshotRenderer.render(image: canvas.image, state: canvas.document.state), let png = image.pngData() else {
+        guard let base = InlineScreenshotRenderer.render(image: canvas.image, state: canvas.document.state) else {
+            canvas.showMessage("无法生成截图，内容已保留，请重试"); return
+        }
+        let image = BeautifyRenderer.render(base, options: BeautifySettings.shared.options)
+        guard let png = image.pngData() else {
             canvas.showMessage("无法生成截图，内容已保留，请重试"); return
         }
         switch action {
@@ -359,12 +398,26 @@ final class InlineTextView: NSTextView {
 final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     enum Output { case copy, save, pin }
     enum Tool: Int, CaseIterable {
-        case select, rect, ellipse, arrow, pen, text, note, mosaic, highlight, step, magnifier
-        var title: String { ["选择", "矩形", "椭圆", "箭头", "画笔", "文字", "编号说明", "马赛克", "高亮", "序号", "局部放大"][rawValue] }
+        case select, rect, ellipse, arrow, pen, text, note, mosaic, highlight, smudge, magnifier
+        var title: String { ["选择", "矩形", "椭圆", "箭头", "画笔", "文字", "编号说明", "马赛克", "高亮", "涂抹打码", "局部放大"][rawValue] }
         var drawing: Annotation.Tool? {
             switch self {
             case .rect: return .rect; case .ellipse: return .ellipse; case .arrow: return .arrow
-            case .pen: return .pen; case .mosaic: return .mosaic; case .highlight: return .highlight; case .step: return .step
+            case .pen: return .pen; case .mosaic: return .mosaic; case .highlight: return .highlight
+            case .smudge: return .smudge
+            default: return nil
+            }
+        }
+        init?(drawingTool: Annotation.Tool) {
+            switch drawingTool {
+            case .rect: self = .rect
+            case .ellipse: self = .ellipse
+            case .arrow: self = .arrow
+            case .pen: self = .pen
+            case .text: self = .text
+            case .mosaic: self = .mosaic
+            case .highlight: self = .highlight
+            case .smudge: self = .smudge
             default: return nil
             }
         }
@@ -380,6 +433,8 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     var onOutput: ((Output) -> Void)?
     /// 把当前选区交给长截图引擎（AppKit 全局坐标）
     var onLongShot: ((CGRect) -> Void)?
+    /// ⌘ 多选窗口：拼接并进入标注
+    var onMultiWindow: (([CGRect]) -> Void)?
     var onWillInteract: (() -> Void)?
     var onSceneChange: (() -> Void)?
     private var remoteEditingID: UUID?
@@ -388,6 +443,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     private var lineWidth: CGFloat = 4
     private var noteFontSize: CGFloat = 18
     private var hoverRect: CGRect?
+    private var multiWindowRects: [CGRect] = []
     private var selectedID: UUID?
     private var editingID: UUID?
     private var editor: InlineTextView?
@@ -411,6 +467,8 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     private var toolbarWidth: NSLayoutConstraint?
     private var toolbarRowHeight: NSLayoutConstraint?
     private var toolbarNaturalWidth: CGFloat = 0
+    private var beautifyButton: NSButton?
+    private var beautifyPopover: NSPopover?
     private let parameterRow = NSStackView()
     private let colorRow = NSStackView()
     private var colorButtons: [NSButton] = []
@@ -476,14 +534,15 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         main.orientation = .horizontal
         main.spacing = 2
         main.alignment = .centerY
-        let symbols = ["cursorarrow", "rectangle", "oval", "arrow.up.right", "pencil.tip", "textformat", "text.bubble", "square.dashed.inset.filled", "highlighter", "1.circle", "plus.magnifyingglass"]
-        for t in Tool.allCases where t != .step {
+        let symbols = ["cursorarrow", "rectangle", "oval", "arrow.up.right", "pencil.tip", "textformat", "text.bubble", "square.dashed.inset.filled", "highlighter", "paintbrush.pointed", "plus.magnifyingglass"]
+        for t in Tool.allCases {
             let button = iconButton(symbols[t.rawValue], title: t.title, action: #selector(changeTool(_:)))
             button.tag = t.rawValue
             button.setButtonType(.toggle)
             if t == .note { button.toolTip = "编号与说明：Enter换行，点击空白或⌘Enter完成；点击文字继续编辑（快捷键 8）" }
             if t == .text { button.toolTip = "文字：Enter换行，点击空白或⌘Enter完成；拖动文字可移动" }
             if t == .magnifier { button.toolTip = "局部放大：点击放置 · 点住拖动可移动 · 滚轮缩放 · ⌫ 删除" }
+            if t == .smudge { button.toolTip = "涂抹打码：沿敏感内容拖拽，像素块覆盖轨迹（快捷键 9）" }
             if let key = toolKeyBadge(t) { attachKeyBadge(key, to: button) }
             toolButtons.append(button)
             main.addArrangedSubview(button)
@@ -505,6 +564,10 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         main.addArrangedSubview(divider2)
         main.addArrangedSubview(iconButton("scroll", title: "长截图（自动滚动拼接）", action: #selector(longShotAction)))
         main.addArrangedSubview(iconButton("pin", title: "钉图", action: #selector(pinAction)))
+        main.addArrangedSubview(iconButton("square.and.arrow.down", title: "保存为 PNG…", action: #selector(saveAction)))
+        let beautify = iconButton("wand.and.stars", title: "截图美化（圆角/阴影/背景）", action: #selector(beautifyAction))
+        beautifyButton = beautify
+        main.addArrangedSubview(beautify)
         main.addArrangedSubview(iconButton("xmark", title: "关闭截图", action: #selector(cancelAction)))
         // 完成主钮（Redesign 稿 ✓ 完成；Enter 同效：成图进剪贴板与历史）
         let done = NSButton(title: "完成", target: self, action: #selector(doneAction))
@@ -617,9 +680,8 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
 
     /// 工具的真实键位（与 keyDown 绑定同源；编号说明固定 8）
     private func toolKeyBadge(_ t: Tool) -> String? {
-        let map: [(AnnotateKeyConfig.Action, Tool)] = [(.toolRect, .rect), (.toolEllipse, .ellipse), (.toolArrow, .arrow),
-                                                       (.toolPen, .pen), (.toolText, .text), (.toolMosaic, .mosaic), (.toolHighlight, .highlight)]
-        if let action = map.first(where: { $0.1 == t })?.0, let key = AnnotateKeyConfig.shared.keys[action]?.display {
+        if let action = AnnotationToolBindings.all.first(where: { Tool(drawingTool: $0.tool) == t })?.action,
+           let key = AnnotateKeyConfig.shared.keys[action]?.display {
             return key
         }
         return t == .note ? "8" : nil
@@ -696,6 +758,8 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     /// 完成主钮：与 Enter 同一提交路径（成图进剪贴板与历史）
     @objc private func doneAction() {
         onWillInteract?()
+        commitEditing()
+        if !multiWindowRects.isEmpty { onMultiWindow?(multiWindowRects); return }
         onOutput?(.copy)
     }
 
@@ -716,7 +780,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
            case .note(let note) = mark {
             contextTool = note.number == nil ? .text : .note
         }
-        let textTool = contextTool == .text || contextTool == .note || contextTool == .step
+        let textTool = contextTool == .text || contextTool == .note
         // 放大镜工具时参数行 = 色点（边框颜色）+ 边框开关
         parameterRow.isHidden = contextTool == .select
         ringSegment.isHidden = contextTool != .magnifier
@@ -725,7 +789,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         toolLabel.stringValue = contextTool.title
         fontSizes.isHidden = !textTool || contextTool == .magnifier
         widthDots.isHidden = textTool || contextTool == .mosaic || contextTool == .magnifier
-        colorRow.isHidden = contextTool == .mosaic
+        colorRow.isHidden = contextTool == .mosaic || contextTool == .smudge
         if let index = [CGFloat(14), 18, 24, 32].firstIndex(of: noteFontSize) { fontSizes.selectItem(at: index) }
         for b in widthDotButtons {
             let sel = [CGFloat(2), 4, 8][b.tag] == lineWidth
@@ -765,11 +829,6 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     @objc private func changeWidthDot(_ sender: NSButton) { onWillInteract?(); lineWidth = [CGFloat(2), 4, 8][sender.tag]; refresh() }
     @objc private func undoAction() { onWillInteract?(); commitEditing(); document.undo(); selectedID = nil; refresh() }
     @objc private func redoAction() { onWillInteract?(); commitEditing(); document.redo(); selectedID = nil; refresh() }
-    @objc private func reselect() {
-        onWillInteract?()
-        commitEditing(); let old = document.state; document.state.selection = nil; document.checkpoint(old)
-        tool = .select; selectedID = nil; refresh()
-    }
     /// 工具条「长截图」：当前选区交给长截图引擎（滚动采集 + 拼接）
     @objc private func longShotAction() {
         onWillInteract?()
@@ -784,8 +843,29 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     }
     @objc private func pinAction() { onOutput?(.pin) }
     @objc private func saveAction() { onOutput?(.save) }
-    @objc private func copyAction() { onOutput?(.copy) }
     @objc private func cancelAction() { onCancel?() }
+
+    @objc private func beautifyAction() {
+        onWillInteract?()
+        commitEditing()
+        guard let selection = document.state.selection, selection.width >= 4, selection.height >= 4 else {
+            showMessage("先框选区域，再设置美化")
+            return
+        }
+        guard let source = InlineScreenshotRenderer.render(image: image, state: document.state) else { return }
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.animates = true
+        pop.contentViewController = NSHostingController(rootView: BeautifyPopover(sourceImage: source))
+        if let anchor = beautifyButton {
+            pop.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+        }
+        beautifyPopover = pop
+    }
+    func dismissTransientPanels() {
+        beautifyPopover?.close()
+        beautifyPopover = nil
+    }
     func showMessage(_ text: String) { message = text; needsDisplay = true }
 
     private func safeFrame() -> CGRect {
@@ -797,6 +877,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         tool=source.tool; colorIndex=source.colorIndex; lineWidth=source.lineWidth; noteFontSize=source.noteFontSize
         selectedID=source.selectedID; hoverRect=source.hoverRect; remoteEditingID=source.editingID; remoteDrawing=source.drawing
         remoteMagnifier = source.magnifierPreview
+        multiWindowRects = source.multiWindowRects
         if source.start != nil { toolbar.isHidden = true; needsDisplay = true; return }
         refresh(notify:false)
     }
@@ -805,7 +886,13 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         needsDisplay = true
         updateToolbarStyle()
         undoButton.isEnabled = !document.undoStack.isEmpty; redoButton.isEnabled = !document.redoStack.isEmpty
-        guard let s = document.state.selection else { toolbar.isHidden = true; return }
+        guard let s = document.state.selection else {
+            toolbar.isHidden = true
+            message = multiWindowRects.isEmpty
+                ? "拖拽框选，或单击窗口 · ⌘单击多选拼接 · Esc取消"
+                : "已选 \(multiWindowRects.count) 个窗口 · ⌘单击增删 · ↵ 拼接"
+            return
+        }
         toolbar.isHidden = false
         let safe = safeFrame().insetBy(dx: 8, dy: 8)
         let available = max(200, min(toolbarNaturalWidth, safe.width - 16))
@@ -819,7 +906,9 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         if y < safe.minY { y = s.maxY + 14 }
         y = min(max(y, safe.minY), max(safe.minY, safe.maxY - fit.height))
         toolbar.setFrameOrigin(CGPoint(x: x, y: y)); toolbar.setFrameSize(fit)
-        message = (tool == .note || tool == .text) ? "Enter换行 · 点击空白完成 · 点击文字继续编辑" : "Enter 完成 · Esc 逐层返回"
+        message = !multiWindowRects.isEmpty
+            ? "已选 \(multiWindowRects.count) 个窗口 · ↵ 拼接并进入标注 · Esc 清除"
+            : ((tool == .note || tool == .text) ? "Enter换行 · 点击空白完成 · 点击文字继续编辑" : "Enter 完成 · Esc 逐层返回")
         if tool == .magnifier { message = "点击放置放大镜 · 点住拖动可移动 · 滚轮缩放 · ⌫ 删除 · 边框颜色用下方色点" }
     }
     private func normalized(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x / bounds.width, y: 1 - p.y / bounds.height) }
@@ -835,7 +924,12 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         case .note(let note): return InlineScreenshotRenderer.layout(note, selection: document.state.selection ?? bounds).bounds
         case .drawing(let a):
             let r = CGRect(x: a.rect.minX * bounds.width, y: (1 - a.rect.maxY) * bounds.height, width: a.rect.width * bounds.width, height: a.rect.height * bounds.height)
-            let hit = a.tool == .step ? max(a.fontSize * 0.75, 10) + 3 : max(a.lineWidth / 2, 8)
+            let hit: CGFloat
+            switch a.tool {
+            case .step: hit = max(a.fontSize * 0.75, 10) + 3
+            case .smudge: hit = max(a.lineWidth * 2, 8)   // 与绘制半径一致
+            default: hit = max(a.lineWidth / 2, 8)
+            }
             return r.insetBy(dx: -hit, dy: -hit)
         }
     }
@@ -890,6 +984,13 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             NSColor.black.withAlphaComponent(0.48).setFill(); shade.fill()
             if let hoverRect { RubickTheme.nsAccent(dark: true).setStroke(); let b = NSBezierPath(rect:hoverRect); b.lineWidth=2; b.stroke() }
         }
+        for rect in multiWindowRects {
+            let box = rect.insetBy(dx: 1.5, dy: 1.5)
+            RubickTheme.nsSolid(dark: true, alpha: 0.18).setStroke()
+            let halo = NSBezierPath(rect: box.insetBy(dx: -2, dy: -2)); halo.lineWidth = 4; halo.stroke()
+            RubickTheme.nsAccent(dark: true, alpha: 1).setStroke()
+            let border = NSBezierPath(rect: box); border.lineWidth = 2; border.stroke()
+        }
         let text = message as NSString
         let attrs: [NSAttributedString.Key:Any] = [.font:NSFont.systemFont(ofSize:12), .foregroundColor:NSColor.white, .backgroundColor:NSColor.black.withAlphaComponent(0.7)]
         let safe = safeFrame(), width = text.size(withAttributes:attrs).width
@@ -917,6 +1018,18 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         let wasEditing = editingID != nil
         commitEditing(); window?.makeFirstResponder(self)
         let p = clamped(convert(event.locationInWindow, from: nil), to: bounds)
+        if tool == .select, event.modifierFlags.contains(.command) {
+            if let win = windowRects.first(where: { $0.contains(p) }) {
+                if let i = multiWindowRects.firstIndex(of: win) { multiWindowRects.remove(at: i) }
+                else { multiWindowRects.append(win) }
+                hoverRect = nil
+                refresh()
+                return
+            }
+        }
+        if document.state.selection == nil, !multiWindowRects.isEmpty {
+            multiWindowRects.removeAll()
+        }
         start = p; dragBefore = document.state; movingID = nil; handle = nil; pendingTextEditID = nil
         guard let selection = document.state.selection else { return }
         if tool == .select, let i = handlePoints(selection).firstIndex(where: { hypot($0.x-p.x,$0.y-p.y) <= 12 }) { handle = i; return }
@@ -962,8 +1075,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         } else if let t = tool.drawing {
             var a = Annotation(tool:t); a.colorIndex=colorIndex; a.lineWidth=lineWidth; a.fontSize=18; a.displaySize=bounds.size
             a.rect = CGRect(origin:normalized(p),size:.zero); a.startPoint=normalized(p); a.endPoint=normalized(p)
-            if t == .pen { a.points=[normalized(p)] }
-            if t == .step { a.text = String((document.state.marks.compactMap { if case .drawing(let d)=$0,d.tool == .step {return Int(d.text)};return nil }.max() ?? 0)+1) }
+            if t == .pen || t == .smudge { a.points=[normalized(p)] }
             drawing=a
         }
         refresh()
@@ -1002,7 +1114,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             }
             let n=normalized(p),s=normalized(start)
             a.rect=CGRect(x:min(n.x,s.x),y:min(n.y,s.y),width:abs(n.x-s.x),height:abs(n.y-s.y));a.endPoint=n
-            if a.tool == .pen {
+            if a.tool == .pen || a.tool == .smudge {
                 a.points.append(n)
                 let xs=a.points.map(\.x), ys=a.points.map(\.y)
                 a.rect=CGRect(x:xs.min() ?? n.x,y:ys.min() ?? n.y,width:(xs.max() ?? n.x)-(xs.min() ?? n.x),height:(ys.max() ?? n.y)-(ys.min() ?? n.y))
@@ -1041,7 +1153,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
             let old = document.state
             document.state.marks.append(.magnifier(lens)); document.checkpoint(old); selectedID = lens.id
         } else if let drawing {
-            if drawing.tool == .step || hypot(p.x-start.x,p.y-start.y)>2 {document.appendDrawing(drawing)}
+            if hypot(p.x-start.x,p.y-start.y)>2 {document.appendDrawing(drawing)}
         } else {document.checkpoint(before)}
     }
     private func beginEditing(id:UUID,isNew:Bool,before:InlineSnapshot?=nil) {
@@ -1147,9 +1259,9 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
     override func keyDown(with event:NSEvent) {
         onWillInteract?()
         let keys = AnnotateKeyConfig.shared
-        let bindings: [(AnnotateKeyConfig.Action, Tool)] = [(.toolRect,.rect),(.toolEllipse,.ellipse),(.toolArrow,.arrow),(.toolPen,.pen),(.toolText,.text),(.toolMosaic,.mosaic),(.toolHighlight,.highlight)]
-        if let binding = bindings.first(where: { keys.matches($0.0, event:event) }) {
-            tool=binding.1;selectedID=nil;refresh();return
+        if let binding = AnnotationToolBindings.all.first(where: { keys.matches($0.action, event:event) }),
+           let t = Tool(drawingTool: binding.tool) {
+            tool=t;selectedID=nil;refresh();return
         }
         // 编号说明补位到 8（序号工具已按用户决策移除）
         if event.charactersIgnoringModifiers == "8", event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty {
@@ -1176,14 +1288,23 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         let command=event.modifierFlags.contains(.command)
         if command,event.charactersIgnoringModifiers == "z" {event.modifierFlags.contains(.shift) ? redoAction() : undoAction();return}
         if event.keyCode == 53 || keys.matches(.cancel,event:event) {
-            if selectedID != nil {selectedID=nil;refresh()}
+            if !multiWindowRects.isEmpty { multiWindowRects.removeAll(); refresh() }
+            else if selectedID != nil {selectedID=nil;refresh()}
             else if tool != .select {tool = .select;refresh()}
             else{onCancel?()};return
         }
         if event.keyCode == 51,let selectedID {document.remove(id:selectedID);self.selectedID=nil;refresh();return}
+        if !multiWindowRects.isEmpty,
+           event.keyCode == 36 || event.keyCode == 76 || keys.matches(.confirm, event: event) {
+            onMultiWindow?(multiWindowRects); return
+        }
         // 交互规范铁律 2：Enter 永远完成（任何工具下生效，文本编辑中除外）
         if editingID == nil,
            event.keyCode == 36 || event.keyCode == 76 || keys.matches(.confirm, event: event) {
+            guard document.state.selection != nil else {
+                showMessage("先框选区域，或 ⌘单击窗口拼接")
+                return
+            }
             onOutput?(.copy); return
         }
         super.keyDown(with:event)

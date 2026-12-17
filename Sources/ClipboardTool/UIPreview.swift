@@ -14,13 +14,13 @@ enum UIPreview {
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             try snapshot(SettingsView().environmentObject(store).environment(\.colorScheme, scheme),
-                         size: CGSize(width: 840, height: 590), to: root.appendingPathComponent("settings-\(suffix).png"))
+                         size: CGSize(width: 1040, height: 700), to: root.appendingPathComponent("settings-\(suffix).png"))
             try snapshot(HistoryPanelView().environmentObject(store).environmentObject(PanelState()).environment(\.colorScheme, scheme),
                          size: CGSize(width: 920, height: 620), to: root.appendingPathComponent("clipboard-\(suffix).png"))
         }
         for pane in SettingsView.Pane.allCases where pane != .overview {
             try snapshot(SettingsView(initialPane: pane).environmentObject(store).environment(\.colorScheme, .light),
-                         size: CGSize(width: 840, height: 590), to: root.appendingPathComponent("settings-\(pane.rawValue).png"))
+                         size: CGSize(width: 1040, height: 700), to: root.appendingPathComponent("settings-\(pane.rawValue).png"))
         }
         try InlineScreenshotPreview.render(to: root.appendingPathComponent("screenshot.png").path)
     }

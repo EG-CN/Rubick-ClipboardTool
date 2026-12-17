@@ -20,16 +20,24 @@ enum ClipboardPresentation: String, CaseIterable {
 }
 
 struct ClotheslineLayout {
-    /// 挂绳面板：绳铺满可见区横向（左右各留 8pt），贴屏幕上缘；高度随卡片缩小收窄。
-    /// 收起分支（96×26）仅为 ClotheslinePreview 兼容保留，运行时不再有常驻入口。
+    static let trayHeight: CGFloat = 196
+    static let cardHeight: CGFloat = 116
+    static let cardTop: CGFloat = 58
+    static let cardGap: CGFloat = 16
+    static let sideMargin: CGFloat = 30
+
+    /// 随手夹托盘：始终铺满屏幕可见宽度，贴屏幕上缘；高度固定，不随屏幕高度增长。
     static func frame(screen: CGRect, visible: CGRect, expanded: Bool, cutout: CGRect? = nil) -> CGRect {
-        // 绳宽百分比可在设置里调（30~95%）
-        let maxSpan = UserDefaults.standard.object(forKey: "clothesline.maxWidth") as? Double ?? 60
-        let width = expanded ? max(560, visible.width * maxSpan / 100) : 96
-        let height = expanded ? min(320, visible.height - 8) : 26
+        let height = min(trayHeight, visible.height - 8)
         let top = visible.maxY - 4
-        let x = min(max(visible.midX - width / 2, visible.minX), visible.maxX - width)
-        return CGRect(x: x, y: max(visible.minY, top - height), width: width, height: height)
+        return CGRect(x: visible.minX, y: max(visible.minY, top - height),
+                      width: visible.width, height: height)
+    }
+
+    /// 卡片宽度随托盘宽度伸缩，高度固定——大屏多放几张，小屏自动收窄卡片。
+    static func cardSize(for boundsWidth: CGFloat) -> CGSize {
+        let width = min(224, max(168, (boundsWidth / 7.2).rounded()))
+        return CGSize(width: width, height: cardHeight)
     }
     /// 诊断与外接屏验证用；布局本身不再避让刘海。
     static func cutout(on screen: NSScreen) -> CGRect? {
@@ -53,23 +61,22 @@ struct ClotheslineLayout {
         return CGSize(width: width, height: min(160, max(64, ceil(measured.height) + 32)) + 50)
     }
     /// 连续挂绳：内容总宽（卡片 + 间距 + 两端留白）。
-    static func railWidth(widths: [CGFloat], gap: CGFloat = 18, margin: CGFloat = 20) -> CGFloat {
+    static func railWidth(widths: [CGFloat], gap: CGFloat = cardGap, margin: CGFloat = sideMargin) -> CGFloat {
         guard !widths.isEmpty else { return 0 }
         return margin + widths.reduce(0, +) + gap * CGFloat(widths.count - 1) + margin
     }
-    /// 卡片沿绳排布：x 随滚动偏移平移，y 跟随悬链下垂弧度（弧度按全宽绳算，绳铺满屏幕横向）。
-    static func railFrames(sizes: [CGSize], offset: CGFloat, boundsWidth: CGFloat, gap: CGFloat = 18, margin: CGFloat = 20) -> [CGRect] {
+    /// 卡片水平排列：放得下时居中，放不下时可横向滚动；所有卡片顶部对齐，不随宽度变高。
+    static func railFrames(sizes: [CGSize], offset: CGFloat, boundsWidth: CGFloat,
+                           gap: CGFloat = cardGap, margin: CGFloat = sideMargin) -> [CGRect] {
         let content = railWidth(widths: sizes.map(\.width), gap: gap, margin: margin)
         let maxOffset = max(0, content - boundsWidth)
         let clamped = min(max(0, offset), maxOffset)
+        let total = sizes.reduce(0) { $0 + $1.width } + gap * CGFloat(max(0, sizes.count - 1))
+        let fits = content <= boundsWidth
+        var x = fits ? (boundsWidth - total) / 2 : margin - clamped
         var frames: [CGRect] = []
-        var x = margin
         for size in sizes {
-            let railX = x + size.width / 2
-            // 绳铺满全宽：视口内按位置取弧度，滚出视口的卡片夹紧到绳末端，不会翻到绳上方。
-            let t = boundsWidth > 1 ? min(max(railX / boundsWidth, 0), 1) : 0.5
-            let top = 52 + 44 * t * (1 - t)
-            frames.append(CGRect(x: x - clamped, y: top, width: size.width, height: size.height))
+            frames.append(CGRect(x: x, y: cardTop, width: size.width, height: size.height))
             x += size.width + gap
         }
         return frames
@@ -213,8 +220,10 @@ final class ClotheslineController {
     private var timer: Timer?
     private var suspended = false
     private var hidden = false
+    /// 文件拖拽时自动打开托盘；若拖拽结束仍未投递，自动收回
+    private var autoOpenedForDrag = false
+    private var dragDropAccepted = false
     private var eventMonitors: [Any] = []
-    private var catchers: [(screen: NSScreen, panel: ClotheslineDragCatcher, view: ClotheslineDragCatcherView)] = []
     private init() {}
 
     func start() {
@@ -222,8 +231,7 @@ final class ClotheslineController {
         observers.append(NotificationCenter.default.addObserver(forName: .clipboardHistoryChanged, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.entries.forEach { $0.view.reload() }
-            // 触发策略（用户实测定稿）：复制/截图不自动弹绳，由用户 ⌘⇧Z 或菜单手动调出；
-            // 唯一自动触发 = 拖文件到刘海投放区。
+            // 复制/截图不自动弹出；文件拖拽和剪贴板快捷键可唤起托盘。
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.refreshStyle() })
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown], handler: { [weak self] event in self?.handleDismissal(event) }) { eventMonitors.append(monitor) }
@@ -237,20 +245,16 @@ final class ClotheslineController {
     }
     var layoutDiagnostics: [[String: Any]] {
         entries.map { entry in
-            let catcher = catchers.first { $0.screen === entry.screen }
             return ["display": (entry.screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.intValue ?? 0,
                     "hasCutout": ClotheslineLayout.cutout(on: entry.screen) != nil,
                     "screenFrame": NSStringFromRect(entry.screen.frame),
                     "entryFrame": NSStringFromRect(entry.panel.frame),
-                    "catcherFrame": catcher.map { NSStringFromRect($0.panel.frame) } ?? "",
-                    "catcherOnScreen": catcher?.panel.isVisible ?? false,
                     "expanded": entry.view.expanded]
         }
     }
     func refreshStyle() {
         let migrated = entries.map { ($0.screen, $0.view.exportPresentationState()) }
         entries.forEach { $0.panel.orderOut(nil) }; entries.removeAll()
-        catchers.forEach { $0.panel.orderOut(nil) }; catchers.removeAll()
         guard ClipboardPresentation.current == .clothesline else { return }
         for screen in NSScreen.screens {
             let frame = ClotheslineLayout.frame(screen: screen.frame, visible: screen.visibleFrame, expanded: false)
@@ -266,20 +270,6 @@ final class ClotheslineController {
             panel.isReleasedWhenClosed = false
             entries.append((screen, panel, view))
             if view.expanded { panel.orderFrontRegardless() }
-            // 隐形接取区：常驻在刘海正下方，无刘海屏为顶部居中，点击穿透。
-            let catcherFrame = ClotheslineLayout.catcherFrame(screen: screen.frame, visible: screen.visibleFrame, cutout: ClotheslineLayout.cutout(on: screen))
-            let catcherPanel = ClotheslineDragCatcher(contentRect: catcherFrame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            catcherPanel.isOpaque = false; catcherPanel.backgroundColor = .clear; catcherPanel.hasShadow = false
-            catcherPanel.level = .floating; catcherPanel.hidesOnDeactivate = false
-            catcherPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            let catcherView = ClotheslineDragCatcherView(frame: CGRect(origin: .zero, size: catcherFrame.size))
-            catcherView.controller = self
-            catcherView.isRopeVisible = { [weak view] in view?.expanded ?? false }
-            catcherView.registerForDraggedTypes([.fileURL])
-            catcherPanel.contentView = catcherView
-            catcherPanel.isReleasedWhenClosed = false
-            catchers.append((screen, catcherPanel, catcherView))
-            catcherPanel.orderFrontRegardless()
         }
     }
     /// 拖拽会话开始/结束时翻转接取区的实体态，并让引导框同步显隐。
@@ -296,12 +286,25 @@ final class ClotheslineController {
                   dragPB.types?.contains(.fileURL) == true else { return }
             lastDragChangeCount = dragPB.changeCount
             ClotheslineDragCatcherView.dragSessionActive = true
-            catchers.forEach { $0.view.needsDisplay = true }
+            let alreadyOpen = entries.contains { $0.view.expanded }
+            if !alreadyOpen {
+                autoOpenedForDrag = true
+                dragDropAccepted = false
+                presentAtMouse(reason: "file-drag")
+            }
         } else {
             guard ClotheslineDragCatcherView.dragSessionActive else { return }
             ClotheslineDragCatcherView.dragSessionActive = false
-            catchers.forEach { $0.view.needsDisplay = true }
+            if autoOpenedForDrag && !dragDropAccepted {
+                hide()
+            }
+            autoOpenedForDrag = false
+            dragDropAccepted = false
         }
+    }
+    /// 托盘接住文件后保留显示；拖拽结束检查时用于区分“真的放下了”和“路过取消”
+    func noteDropAccepted() {
+        dragDropAccepted = true
     }
     /// 接取区兜底接收：光标停在接取区内松手时，走与绳面拖入一致的挂入路径。
     func stageFilesAtMouse(_ urls: [URL]) {
@@ -410,9 +413,9 @@ final class ClotheslineController {
             }
             guard view.expanded, entry.panel.isVisible else { continue }
             let local = view.convert(entry.panel.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-            view.advanceSway(at: local, now: now)
             view.updateHover(at: local)
-            entry.panel.ignoresMouseEvents = !view.receivingFiles && !view.isInteractive(local)
+            entry.panel.ignoresMouseEvents = !ClotheslineDragCatcherView.dragSessionActive
+                && !view.receivingFiles && !view.isInteractive(local)
         }
     }
     func use(_ item: ClipboardItem, from view: ClotheslineView, copyOnly: Bool = false, fileSelection: [ClipboardItem] = []) {
@@ -424,7 +427,7 @@ final class ClotheslineController {
             guard let image = HistoryStore.shared.imageFor(item) else { Toast.shared.showImportant("图片已失效"); return }
             writeImageToPasteboard(image)
         case .file:
-            guard let urls = FileTransfer.urls(for: fileSelection.isEmpty ? [item] : fileSelection) else { Toast.shared.showImportant("源文件已移动或删除，请重新挂入"); return }
+            guard let urls = FileTransfer.urls(for: fileSelection.isEmpty ? [item] : fileSelection) else { Toast.shared.showImportant("源文件已移动或删除，请重新拖入"); return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects(urls.map { $0 as NSURL })
         }
@@ -611,15 +614,20 @@ final class ClotheslineView: NSView, NSDraggingSource {
         let hint: String
         if undoDeletion != nil && undoRect.contains(point) { hint = "撤销刚才的移除操作" }
         else if items.indices.contains(where: { clipRect($0).contains(point) }) { hint = "移除此记录 · 5 秒内可撤销" }
+        else if items.indices.contains(where: { items[$0].kind == .image && pinRect($0).contains(point) }) {
+            hint = items.indices.contains(where: { items[$0].kind == .image && pinRect($0).contains(point) && pins[items[$0].id]?.isVisible == true })
+                ? "收回贴图" : "钉在桌面"
+        }
         else if items.indices.contains(where: { items[$0].kind == .file && cardRect($0).contains(point) }) { hint = "拖入其他应用使用 · ⌘点击多选文件" }
-        else if (26...64).contains(point.y) { hint = "按住拨绳滑动 · 右键更多操作 · Esc 收起" }
-        else if undoDeletion != nil { hint = "已移除一条记录" }
-        else { hint = "单击粘贴 · 拖入使用 · ⌥点击仅复制 · Esc 收起" }
+        else if items.indices.contains(where: { cardRect($0).contains(point) }) { hint = "单击粘贴 · 拖入使用 · ⌥点击仅复制 · Esc 收起" }
+        else { hint = "Esc 收起" }
         if toolTip != hint { toolTip = hint }
         let clip = items.indices.contains(where: { clipRect($0).contains(point) })
             ? items.enumerated().first(where: { clipRect($0.offset).contains(point) })?.element.id : nil
         if clip != hoverClipID { hoverClipID = clip; needsDisplay = true }
-        let id = items.enumerated().first(where: { cardRect($0.offset).contains(point) || clipRect($0.offset).contains(point) })?.element.id
+        let id = items.enumerated().first(where: {
+            cardRect($0.offset).contains(point) || clipRect($0.offset).contains(point) || pinRect($0.offset).contains(point)
+        })?.element.id
         guard id != hoveredID else { return }
         hoveredID = id; animateHover()
     }
@@ -650,6 +658,8 @@ final class ClotheslineView: NSView, NSDraggingSource {
     }
     override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); reflow() }
     private func reflow() {
+        let size = ClotheslineLayout.cardSize(for: bounds.width)
+        cardSizes = Array(repeating: size, count: items.count)
         contentWidth = ClotheslineLayout.railWidth(widths: cardSizes.map(\.width))
         maxOffset = max(0, contentWidth - bounds.width)
         scrollOffset = min(max(0, scrollOffset), maxOffset)
@@ -663,14 +673,6 @@ final class ClotheslineView: NSView, NSDraggingSource {
         selectedFiles.formIntersection(Set(items.filter { $0.kind == .file }.map(\.id)))
         hoveredID = nil
         hoverTimer?.invalidate(); hoverTimer = nil; shade.removeAll(); outlineAlpha.removeAll()
-        cardSizes = items.map { item in
-            let image: CGSize? = item.kind == .image ? {
-                if let w = item.metaWidth, let h = item.metaHeight { return CGSize(width: w, height: h) }
-                return store.thumbnail(for: item, maxPixel: 64)?.size
-            }() : nil
-            if item.kind == .file { return CGSize(width: 150, height: 160) }
-            return ClotheslineLayout.cardSize(image: image, text: item.text)
-        }
         let known = Set(items.map(\.id))
         wind = wind.filter { known.contains($0.key) }
         for item in items where !tilt.keys.contains(item.id) {
@@ -692,24 +694,28 @@ final class ClotheslineView: NSView, NSDraggingSource {
         needsDisplay = true
     }
     private func cardRect(_ i: Int) -> CGRect { frames[i] }
-    private func clipRect(_ i: Int) -> CGRect { let r = cardRect(i); return CGRect(x: r.midX - 16, y: r.minY - 24, width: 32, height: 40) }
+    private func clipRect(_ i: Int) -> CGRect {
+        let r = cardRect(i)
+        return CGRect(x: r.maxX - 30, y: r.minY + 7, width: 23, height: 23)
+    }
     private func pinRect(_ i: Int) -> CGRect {
         let card = cardRect(i)
-        return CGRect(x: card.maxX - 65, y: card.maxY - 29, width: 59, height: 25)
+        return CGRect(x: card.minX + 7, y: card.minY + 7, width: 23, height: 23)
     }
-    private var undoRect: CGRect { CGRect(x: bounds.width - 158, y: 10, width: 142, height: 30) }
+    private var undoRect: CGRect { CGRect(x: bounds.width - 56, y: 14, width: 30, height: 30) }
     private(set) var menuOpen = false
     func isInteractive(_ point: CGPoint) -> Bool {
-        // 全宽绳面下命中区收窄：绳线一带（y 26–64）可拨绳，其余只有卡片/夹子近旁可点，
-        // 避免顶部横条吞掉下层窗口标题栏的点击。
+        // 只有卡片与卡片上的操作按钮可点；空白区保持穿透，避免横向全宽托盘吞掉下层窗口点击。
         !expanded || (undoDeletion != nil && undoRect.contains(point)) ||
-        (point.y >= 26 && point.y <= 64) ||
-        items.indices.contains { cardRect($0).insetBy(dx: -24, dy: -24).contains(point) || clipRect($0).contains(point) }
+        items.indices.contains {
+            cardRect($0).insetBy(dx: -12, dy: -12).contains(point)
+                || clipRect($0).contains(point)
+                || (items[$0].kind == .image && pinRect($0).contains(point))
+        }
     }
     private func setScrollOffset(_ value: CGFloat) {
         scrollOffset = min(max(0, value), maxOffset)
         reflow()
-        pokeCounter()
     }
     private func pokeCounter() {
         let visible = items.enumerated().filter { frames[$0.offset].maxX > 0 && frames[$0.offset].minX < bounds.width }.map(\.offset)
@@ -765,7 +771,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
         let ambient = reduceMotion ? 0 : CGFloat(sin(now * 0.9 + (swayPhase[item.id] ?? 0)) * 0.5)
         return (wind[item.id] ?? 0) + (tilt[item.id] ?? 0) + ambient
     }
-    @objc private func showUsage() { Toast.shared.showImportant("卡片：单击粘贴，拖出使用，夹子移除。空白绳面按住拨动可滑动；右键有更多操作；Esc 或点外部收起。新截图或复制内容会让绳子自动垂下。") }
+    @objc private func showUsage() { Toast.shared.showImportant("卡片：单击粘贴，拖出使用，悬停右上角移除。右键有更多操作；Esc 或点外部收起。") }
     @objc private func openSettingsFromMenu() { controller?.setExpanded(false, view: self); SettingsController.shared.show() }
     @objc private func openHistoryFromMenu() { HistoryPanelController.shared.show(fromHotkey: true) }
     @objc private func collapseFromMenu() { controller?.setExpanded(false, view: self) }
@@ -836,137 +842,187 @@ final class ClotheslineView: NSView, NSDraggingSource {
         }
     }
 
+    private func drawSymbol(_ name: String, in rect: CGRect, color: NSColor) {
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)),
+              base.size.width > 0, base.size.height > 0 else { return }
+        let tinted = NSImage(size: base.size, flipped: false) { bounds in
+            base.draw(in: bounds)
+            color.set()
+            bounds.fill(using: .sourceAtop)
+            return true
+        }
+        let scale = min(rect.width / tinted.size.width, rect.height / tinted.size.height)
+        let size = CGSize(width: tinted.size.width * scale, height: tinted.size.height * scale)
+        tinted.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                               width: size.width, height: size.height),
+                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private func drawIconButton(_ name: String, in rect: CGRect, color: NSColor) {
+        NSColor(calibratedWhite: 0.04, alpha: 0.72).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: rect.width / 2, yRadius: rect.width / 2).fill()
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        let border = NSBezierPath(roundedRect: rect, xRadius: rect.width / 2, yRadius: rect.width / 2)
+        border.lineWidth = 1
+        border.stroke()
+        drawSymbol(name, in: rect.insetBy(dx: 6, dy: 6), color: color)
+    }
+
+    private func drawCardContent(_ item: ClipboardItem, in rect: CGRect) {
+        switch item.kind {
+        case .image:
+            guard let image = store.thumbnail(for: item, maxPixel: 640),
+                  image.size.width > 0, image.size.height > 0 else { return }
+            let scale = min(rect.width / image.size.width, rect.height / image.size.height)
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
+                                  width: size.width, height: size.height),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        case .file:
+            let icon: NSImage
+            if let path = item.filePath {
+                icon = NSWorkspace.shared.icon(forFile: path)
+            } else {
+                icon = NSImage(named: NSImage.multipleDocumentsName) ?? NSImage()
+            }
+            let exists = item.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false
+            let side = min(rect.width - 28, rect.height - 22, 62)
+            let imageRect = CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side)
+            icon.draw(in: imageRect, from: .zero, operation: .sourceOver,
+                      fraction: exists ? 1 : 0.3, respectFlipped: true, hints: nil)
+        case .text:
+            let text = String((item.text ?? "").prefix(600))
+            guard !text.isEmpty else { return }
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineBreakMode = .byTruncatingTail
+            paragraph.lineSpacing = 2
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: NSColor.white.withAlphaComponent(0.88),
+                .paragraphStyle: paragraph
+            ]
+            (text as NSString).draw(with: rect.insetBy(dx: 12, dy: 10),
+                                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                    attributes: attrs)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard expanded || isRetracting else { return }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.cgContext.setAlpha(revealAlpha)
-        let now = ProcessInfo.processInfo.systemUptime
-        // 绳铺满面板全宽（左右各留 10pt），卡片沿绳滚动。
-        let ropeStart: CGFloat = 10
-        let ropeEnd = bounds.width - 10
-        drawSilkRope(fromX: ropeStart, toX: ropeEnd)
+
+        // 全宽深色玻璃托盘；高度固定，卡片永远在同一水平线上。
+        let trayPath = NSBezierPath(roundedRect: bounds, xRadius: 26, yRadius: 26)
+        RubickTheme.nsGlassFill(dark: true).setFill()
+        trayPath.fill()
+        NSColor.black.withAlphaComponent(0.16).setFill()
+        trayPath.fill()
+        RubickTheme.nsGlassBorder(dark: true, alpha: 0.9).setStroke()
+        trayPath.lineWidth = 1
+        trayPath.stroke()
+
+        // 托盘标题：只有品牌图 + 随手夹，不放辅助小字。
+        let logo = RubickBrand.image(size: 28)
+        logo.draw(in: CGRect(x: 28, y: 14, width: 28, height: 28),
+                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        label("随手夹", in: CGRect(x: 65, y: 18, width: 180, height: 24),
+              size: 15, color: NSColor.white.withAlphaComponent(0.92), bold: true)
+
+        // 卡片：统一的圆角玻璃缩略图，不再有文件名 / 尺寸 / 类型 / 时间等小字。
         for (i, item) in items.enumerated() {
             let rect = cardRect(i)
-            if rect.maxX < -60 || rect.minX > bounds.width + 60 { continue }
-            NSGraphicsContext.saveGraphicsState()
-            let angle = swayAngle(for: item, now: now)
-            let anchor = CGPoint(x: rect.midX, y: rect.minY + 8)
-            let transform = NSAffineTransform()
-            transform.translateX(by: anchor.x, yBy: anchor.y)
-            transform.rotate(byDegrees: angle)
-            transform.translateX(by: -anchor.x, yBy: -anchor.y)
-            transform.concat()
-            // 玻璃卡（WP11.2）：nsGlassFill 底 + white 12% 边 + r10；悬停翠边 + 辉光
+            if rect.maxX < -40 || rect.minX > bounds.width + 40 { continue }
             let hovered = hoveredID == item.id
+            let card = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
+
+            NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
-            shadow.shadowBlurRadius = hovered ? 14 : 10
+            shadow.shadowBlurRadius = hovered ? 18 : 10
             shadow.shadowOffset = NSSize(width: 0, height: -4)
-            shadow.shadowColor = hovered ? RubickTheme.nsAccent(dark: true, alpha: 0.5) : NSColor.black.withAlphaComponent(0.28)
+            shadow.shadowColor = hovered ? RubickTheme.nsAccent(dark: true, alpha: 0.45)
+                                         : NSColor.black.withAlphaComponent(0.28)
             shadow.set()
-            let card = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
-            RubickTheme.nsGlassFill(dark: true).setFill(); card.fill()
+            RubickTheme.nsGlassFill(dark: true).setFill()
+            card.fill()
             NSGraphicsContext.restoreGraphicsState()
+
             NSGraphicsContext.saveGraphicsState()
-            transform.concat()
-            NSColor.white.withAlphaComponent(0.12).setStroke(); card.lineWidth = 1; card.stroke()
-            let content = CGRect(x: rect.minX + 10, y: rect.minY + 36, width: rect.width - 20, height: rect.height - 46)
-            if item.kind == .image, let image = store.thumbnail(for: item, maxPixel: 320) {
-                let scale = min(content.width / max(image.size.width, 1), content.height / max(image.size.height, 1))
-                let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-                image.draw(in: CGRect(x: content.midX - size.width / 2, y: content.midY - size.height / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            } else if item.kind == .file {
-                let filename = FileTransfer.filename(item)
-                let exists = item.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false
-                let icon = item.filePath.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSImage(size: CGSize(width: 64, height: 64))
-                icon.draw(in: CGRect(x: content.midX - 26, y: content.minY + 8, width: 52, height: 52), from: .zero, operation: .sourceOver, fraction: exists ? 1 : 0.35, respectFlipped: true, hints: nil)
-                label(filename, in: CGRect(x: content.minX + 5, y: content.minY + 67, width: content.width - 10, height: 46), size: 12, color: NSColor.white.withAlphaComponent(0.85), wrap: true)
-                let kind = URL(fileURLWithPath: item.filePath ?? "").pathExtension.uppercased()
-                label(exists ? (kind.isEmpty ? "文件" : kind) : "源文件已移动或删除", in: CGRect(x: content.minX + 5, y: content.maxY - 20, width: content.width - 10, height: 18), size: 10, color: exists ? green : .systemRed)
-            } else if item.kind == .text {
-                label("Aa  文字", in: CGRect(x: content.minX, y: content.minY, width: content.width, height: 18), color: green, bold: true)
-                label(String((item.text ?? "").prefix(600)), in: CGRect(x: content.minX, y: content.minY + 23, width: content.width, height: max(20, content.height - 27)), size: 13, color: NSColor.white.withAlphaComponent(0.85), wrap: true)
+            card.addClip()
+            drawCardContent(item, in: rect)
+            NSGraphicsContext.restoreGraphicsState()
+
+            RubickTheme.nsGlassBorder(dark: true, alpha: 0.9).setStroke()
+            card.lineWidth = 1
+            card.stroke()
+
+            let outline = outlineAlpha[item.id] ?? 0
+            if outline > 0 {
+                RubickTheme.nsAccent(dark: true, alpha: outline).setStroke()
+                let border = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 17, yRadius: 17)
+                border.lineWidth = 1.6
+                border.stroke()
             }
-            // 图注行（WP11.2）：9pt semibold 截断标题 + mono 8pt 时间，占卡片底部 30pt。
-            let captionTop = rect.maxY - 30
-            var captionTitle: String
-            var captionMeta: String
-            var metaColor = NSColor.white.withAlphaComponent(0.55)
-            switch item.kind {
-            case .image:
-                captionTitle = "图片"
-                if let w = item.metaWidth, let h = item.metaHeight { captionMeta = "\(w) × \(h)" } else { captionMeta = Self.captionTime(item.timestamp) }
-            case .file:
-                let exists = item.filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false
-                captionTitle = FileTransfer.filename(item)
-                captionMeta = exists ? "可拖出 · ⌘多选" : "源文件已移动或删除"
-                if !exists { metaColor = .systemRed }
-            case .text:
-                captionTitle = "文字"
-                captionMeta = Self.captionTime(item.timestamp)
-            }
-            label(captionTitle, in: CGRect(x: rect.minX + 10, y: captionTop + 4, width: rect.width - 78, height: 15), size: 9, color: NSColor.white.withAlphaComponent(0.92), bold: true)
-            (captionMeta as NSString).draw(at: CGPoint(x: rect.maxX - 68, y: captionTop + 7), withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .regular), .foregroundColor: metaColor])
-            green.setFill(); NSBezierPath(ovalIn: CGRect(x: rect.maxX - 17, y: captionTop + 8, width: 7, height: 7)).fill()
-            if item.kind == .image {
-                let button = pinRect(i)
-                let pinned = pins[item.id]?.isVisible == true
-                green.withAlphaComponent(0.12).setFill()
-                NSBezierPath(roundedRect: button, xRadius: 6, yRadius: 6).fill()
-                if let icon = NSImage(systemSymbolName: pinned ? "pin.slash" : "pin", accessibilityDescription: pinned ? "收回贴图" : "钉图")?.withSymbolConfiguration(.init(paletteColors: [green])) {
-                    icon.draw(in: CGRect(x: button.minX + 6, y: button.minY + 6, width: 13, height: 13), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+
+            if hovered {
+                drawIconButton("xmark", in: clipRect(i), color: NSColor.white.withAlphaComponent(0.9))
+                if item.kind == .image {
+                    let pinned = pins[item.id]?.isVisible == true
+                    drawIconButton(pinned ? "pin.slash" : "pin", in: pinRect(i),
+                                   color: pinned ? green : NSColor.white.withAlphaComponent(0.9))
                 }
-                label(pinned ? "收回" : "钉图", in: CGRect(x: button.minX + 23, y: button.minY + 5, width: 32, height: 18), size: 12, color: green)
             }
-            let dim = shade[item.id] ?? 0
-            if dim > 0 {
-                NSColor.black.withAlphaComponent(dim).setFill()
-                NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
-            }
+
             if item.kind == .file, selectedFiles.contains(item.id) {
-                green.withAlphaComponent(0.10).setFill(); NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3).fill()
-                green.setFill(); NSBezierPath(ovalIn: CGRect(x: rect.maxX - 23, y: rect.minY + 4, width: 18, height: 18)).fill()
-                label("✓", in: CGRect(x: rect.maxX - 20, y: rect.minY + 5, width: 15, height: 17), size: 11, color: .white)
-                green.setStroke(); let selection = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 4, yRadius: 4); selection.lineWidth = 1.5; selection.stroke()
+                green.withAlphaComponent(0.92).setFill()
+                NSBezierPath(roundedRect: pinRect(i), xRadius: pinRect(i).width / 2, yRadius: pinRect(i).width / 2).fill()
+                drawSymbol("checkmark", in: pinRect(i).insetBy(dx: 6, dy: 6), color: .white)
             }
-            let alpha = outlineAlpha[item.id] ?? 0
-            if alpha > 0 {
-                green.withAlphaComponent(alpha).setStroke()
-                let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -1, dy: -1), xRadius: 6, yRadius: 6)
-                outline.lineWidth = 2; outline.stroke()
-            }
-            if hoverClipID == item.id {
-                let badge = CGRect(x: clipRect(i).maxX + 5, y: clipRect(i).minY + 3, width: 45, height: 24)
-                NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
-                NSBezierPath(roundedRect: badge, xRadius: 8, yRadius: 8).fill()
-                label("移除", in: badge.insetBy(dx: 8, dy: 5), size: 11, color: .systemRed)
-            }
-            NSGraphicsContext.restoreGraphicsState()
         }
-        if items.isEmpty { label("截图、复制文字或拖入文件，就会挂到这里", in: CGRect(x: 28, y: 70, width: bounds.width - 56, height: 40), size: 15, color: .secondaryLabelColor) }
+
+        if items.isEmpty {
+            let rect = CGRect(x: bounds.midX - 28, y: 88, width: 56, height: 56)
+            let slot = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
+            green.withAlphaComponent(0.07).setFill()
+            slot.fill()
+            let dashed = NSBezierPath(roundedRect: rect, xRadius: 16, yRadius: 16)
+            dashed.lineWidth = 1
+            dashed.setLineDash([5, 4], count: 2, phase: 0)
+            green.withAlphaComponent(0.4).setStroke()
+            dashed.stroke()
+            drawSymbol("plus", in: rect.insetBy(dx: 16, dy: 16), color: green.withAlphaComponent(0.9))
+        }
+
         if receivingFiles {
-            green.withAlphaComponent(0.10).setFill(); bounds.fill()
-            label("松手挂入文件", in: CGRect(x: bounds.midX - 90, y: bounds.height - 78, width: 180, height: 28), size: 15, color: green, bold: true)
-        }
-        if counterAlpha > 0 {
             NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.cgContext.setAlpha(counterAlpha)
-            let text = counterText as NSString
-            let size = text.size(withAttributes: [.font: NSFont.systemFont(ofSize: 11, weight: .medium)])
-            let rect = CGRect(x: bounds.midX - (size.width + 24) / 2, y: 12, width: size.width + 24, height: 22)
-            NSColor.windowBackgroundColor.withAlphaComponent(0.92).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11).fill()
-            label(counterText, in: CGRect(x: rect.minX + 12, y: rect.minY + 4, width: rect.width - 24, height: 15), size: 11, color: .secondaryLabelColor)
+            let overlayRect = bounds.insetBy(dx: 8, dy: 8)
+            let path = NSBezierPath(roundedRect: overlayRect, xRadius: 22, yRadius: 22)
+            green.withAlphaComponent(0.06).setFill()
+            path.fill()
+            let dashed = NSBezierPath(roundedRect: overlayRect, xRadius: 22, yRadius: 22)
+            dashed.lineWidth = 1.2
+            dashed.setLineDash([6, 4], count: 2, phase: 0)
+            green.withAlphaComponent(0.6).setStroke()
+            dashed.stroke()
+            let text = "松开，放入" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 16, weight: .semibold),
+                .foregroundColor: green
+            ]
+            let size = text.size(withAttributes: attrs)
+            text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2),
+                      withAttributes: attrs)
             NSGraphicsContext.restoreGraphicsState()
         }
+
         if undoDeletion != nil {
-            let rect = undoRect
-            NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 12, yRadius: 12).fill()
-            label("已移除", in: CGRect(x: rect.minX + 14, y: rect.minY + 7, width: 52, height: 17), size: 11, color: .secondaryLabelColor)
-            label("撤销", in: CGRect(x: rect.minX + 78, y: rect.minY + 6, width: 46, height: 18), size: 12, color: green, bold: true)
+            drawIconButton("arrow.uturn.backward", in: undoRect, color: green)
         }
+
         NSGraphicsContext.restoreGraphicsState()
     }
+
     override func mouseDown(with event: NSEvent) {
         downPoint = convert(event.locationInWindow, from: nil); beganDrag = false; pressed = nil
         pressed = items.enumerated().first(where: { cardRect($0.offset).contains(downPoint) && !clipRect($0.offset).contains(downPoint) && !($0.element.kind == .image && pinRect($0.offset).contains(downPoint)) })?.element
@@ -995,7 +1051,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
             }
             if item.kind == .image, pinRect(i).contains(point) {
                 if let pin = pins.removeValue(forKey: item.id), pin.isVisible { PinController.shared.close(pin) }
-                else if let image = store.imageFor(item) { pins[item.id] = PinController.shared.pin(image: image); Toast.shared.show("已钉图 · 点「收回」可关闭贴图") }
+                else if let image = store.imageFor(item) { pins[item.id] = PinController.shared.pin(image: image); Toast.shared.show("已钉图 · 再次点击图钉可关闭贴图") }
                 needsDisplay = true
                 return
             }
@@ -1017,7 +1073,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
         let menu = NSMenu()
         let history = NSMenuItem(title: "打开主面板", action: #selector(openHistoryFromMenu), keyEquivalent: "")
         history.target = self; menu.addItem(history)
-        let collapse = NSMenuItem(title: "收起晾衣架", action: #selector(collapseFromMenu), keyEquivalent: "")
+        let collapse = NSMenuItem(title: "收起随手夹", action: #selector(collapseFromMenu), keyEquivalent: "")
         collapse.target = self; menu.addItem(collapse)
         menu.addItem(.separator())
         let usage = NSMenuItem(title: "操作提示", action: #selector(showUsage), keyEquivalent: "")
@@ -1038,7 +1094,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
         if item.kind == .file {
             let selected = selectedFiles.contains(item.id) ? items.filter { selectedFiles.contains($0.id) } : [item]
             guard let urls = FileTransfer.urls(for: selected) else {
-                Toast.shared.showImportant("选中的文件有已移动或删除的项目，请重新挂入后再拖出")
+                Toast.shared.showImportant("选中的文件有已移动或删除的项目，请重新拖入后再拖出")
                 return
             }
             let transfers = urls.enumerated().map { index, url -> NSDraggingItem in
@@ -1103,6 +1159,7 @@ final class ClotheslineView: NSView, NSDraggingSource {
         InteractionHaptics.perform(.levelChange)
         let count = store.addFiles(urls.map(\.path), sourceApp: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         guard count > 0 else { return }
+        controller?.noteDropAccepted()
         receiptCount = count
         interaction.received(at: ProcessInfo.processInfo.systemUptime)
         controller?.setExpanded(true, view: self, manual: false)

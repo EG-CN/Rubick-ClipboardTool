@@ -114,7 +114,6 @@ final class StatusMenuView: NSView {
     private var rows: [Row] = []
     private var hovered: (section: Int, entry: Int)?
     private var tracking: NSTrackingArea?
-    private var panelFrame: CGRect { convert(bounds, to: nil) }
     /// 可激活条目的平铺索引（键盘导航用）
     private var flatEntries: [(section: Int, entry: Int)] = []
     private var cursor: Int = 0

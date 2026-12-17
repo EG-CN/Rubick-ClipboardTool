@@ -118,6 +118,7 @@ final class V2FeatureTests: XCTestCase {
         XCTAssertEqual(ak.keys[.cancel]?.keyCode, 53)
         XCTAssertEqual(ak.keys[.toolRect]?.display, "1")
         XCTAssertEqual(ak.keys[.toolHighlight]?.display, "7")
+        XCTAssertEqual(ak.keys[.toolSmudge]?.display, "9")
     }
 
     func testAnnotateKeyResetKeepsDefaults() {
@@ -246,11 +247,12 @@ final class V2FeatureTests: XCTestCase {
     func testDragTranslateHotkeyDefault() {
         let hk = HotkeyManager.shared
         XCTAssertEqual(hk.hotkeys[.dragTranslate]?.display, "⌘⇧D")
-        // v6 起 9 个全局动作：+ 录屏（⌘⌥R，GIF/MP4 双格式）
-        XCTAssertEqual(HotkeyManager.Action.allCases.count, 9)
+        // v6 起 9 个全局动作 + 解除贴图穿透（⌥⌘P）
+        XCTAssertEqual(HotkeyManager.Action.allCases.count, 10)
         XCTAssertEqual(hk.hotkeys[.longScreenshot]?.display, "⌘⇧L")
         XCTAssertEqual(hk.hotkeys[.pinClipboard]?.display, "⌘⇧P")
         XCTAssertEqual(hk.hotkeys[.dragOCR]?.display, "⌘⇧X")
+        XCTAssertEqual(hk.hotkeys[.pinPassThrough]?.display, "⌥⌘P")
     }
 
     // MARK: 合成/裁剪方向性（防「截到背景桌面」回归）

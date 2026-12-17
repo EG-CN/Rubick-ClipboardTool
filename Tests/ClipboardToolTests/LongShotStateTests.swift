@@ -59,4 +59,13 @@ final class LongShotStateTests: XCTestCase {
         XCTAssertTrue(m.togglePause())
         XCTAssertEqual(m.state, .running(.up), "「继续」回 lastDirection")
     }
+
+    func testResetStopsInjectionAfterDegrade() {
+        var m = LongShotStateMachine()
+        _ = m.start(.down)
+        XCTAssertEqual(m.state, .running(.down))
+        m.reset()
+        XCTAssertEqual(m.state, .idle)
+        XCTAssertFalse(m.togglePause(), "降级手动后不应残留暂停/继续语义")
+    }
 }

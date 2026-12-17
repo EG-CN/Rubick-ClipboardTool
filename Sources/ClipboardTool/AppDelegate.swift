@@ -5,7 +5,7 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var instanceChannel: String { Bundle.main.bundleIdentifier == "local.rubick.screenshot-test" ? "rubickScreenshotTest" : "cbt" }
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
     private let store = HistoryStore.shared
     private let monitor = ClipboardMonitor.shared
     private let hotkeys = HotkeyManager.shared
@@ -88,18 +88,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 userInfo: ["pid": ProcessInfo.processInfo.processIdentifier],
                 deliverImmediately: true)
         }
+        // 菜单栏图标隐藏后，重新从 Finder/启动台打开应用仍能进入设置
+        DistributedNotificationCenter.default().addObserver(
+            forName: .init("\(self.instanceChannel).showSettings"), object: nil, queue: .main
+        ) { _ in
+            SettingsController.shared.show()
+        }
 
         // 单实例：重复启动时直接退出（功能清单 5.4）
         if isDuplicateInstance() {
+            DistributedNotificationCenter.default().postNotificationName(
+                .init("\(self.instanceChannel).showSettings"), object: nil, deliverImmediately: true)
             NSApp.terminate(nil)
             return
         }
 
         // 纯菜单栏应用（不占 Dock）
         NSApp.setActivationPolicy(.accessory)
+        applyStoredTheme()
 
         setupStatusItem()
-        panelController.statusButton = statusItem.button   // 面板锚定菜单栏图标
         wireServices()
         ClotheslineController.shared.start()
         if !hotkeys.isRegistered(.togglePanel) {
@@ -151,6 +159,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 CaptureController.shared.captureInteractive()
             }
         }
+    }
+
+    /// 从 Finder / 启动台再次打开已运行的实例时，直接露出设置窗（隐藏菜单栏图标后的兜底入口）
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        SettingsController.shared.show()
+        return true
     }
 
     /// 是否已有同应用实例在运行
@@ -316,6 +330,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CaptureController.shared.captureDelayed()
         case .openSettings:
             settingsController.toggle()
+        case .pinPassThrough:
+            PinController.shared.disableAllPassThrough()
         }
     }
 
@@ -324,6 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hideOverlaysForCapture() {
         panelController.close()
         ShellDockController.shared.hide()
+        PinController.shared.hideManager()
         ShotActionBar.shared.hide()
         Toast.shared.hide()
     }
@@ -343,17 +360,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: 菜单栏
 
     private func setupStatusItem() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
-            button.image = RubickBrand.image(size: 18)
+        syncStatusItemVisibility()
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.syncStatusItemVisibility()
+        }
+    }
+
+    /// 设置里的主题需在重启后仍然生效，否则界面会显示“浅色”却跟着系统暗色
+    private func applyStoredTheme() {
+        switch UserDefaults.standard.string(forKey: "theme") ?? "system" {
+        case "light":
+            NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark":
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+        default:
+            NSApp.appearance = nil
+        }
+    }
+
+    private var syncingStatusItem = false
+
+    private func syncStatusItemVisibility() {
+        // NSStatusItem 创建/移除会写 UserDefaults 并回发 didChange，必须防止递归重入
+        guard !syncingStatusItem else { return }
+        syncingStatusItem = true
+        defer { syncingStatusItem = false }
+        let hidden = UserDefaults.standard.bool(forKey: "menuBar.hidden")
+        if hidden {
+            if let item = statusItem {
+                NSStatusBar.system.removeStatusItem(item)
+            }
+            statusItem = nil
+            panelController.statusButton = nil
+            return
+        }
+        guard statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            button.image = RubickBrand.menuBarImage(size: 18)
+            button.imagePosition = .imageOnly
             button.toolTip = "拉比克 · 剪贴板历史"
             button.action = #selector(statusItemClicked)
             button.target = self
         }
+        statusItem = item
+        panelController.statusButton = item.button   // 面板锚定菜单栏图标
     }
 
     @objc private func statusItemClicked() {
-        guard let button = statusItem.button else { return }
+        guard let button = statusItem?.button else { return }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "测试版"
         StatusMenuPanelController.shared.sections = [
             .init(zh: "捕捉", en: "CAPTURE", trailing: nil, entries: [
@@ -368,8 +424,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .init(title: "钉贴图", symbol: "pin", shortcut: "⌘⇧P", style: .normal, action: { [weak self] in self?.pinClipboardImage() }),
             ]),
             .init(zh: "随手夹", en: "HANGING SHELF", trailing: "已挂 \(HistoryStore.shared.items.count) 张", entries: [
-                .init(title: "显示晾衣架", symbol: "paperclip", shortcut: nil, style: .normal, action: { [weak self] in self?.showClothesline() }),
-                .init(title: "自动收绳", symbol: "link", shortcut: nil, style: .toggle, isOn: UserDefaults.standard.object(forKey: "clothesline.autoRetract") as? Bool ?? true, subtitle: "取空后自动收起", action: nil),
+                .init(title: "显示随手夹", symbol: "paperclip", shortcut: nil, style: .normal, action: { [weak self] in self?.showClothesline() }),
+                .init(title: "取空自动收起", symbol: "link", shortcut: nil, style: .toggle, isOn: UserDefaults.standard.object(forKey: "clothesline.autoRetract") as? Bool ?? true, subtitle: "内容取空后自动收起", action: nil),
             ]),
             .init(zh: "管理", en: "MANAGEMENT", trailing: nil, entries: [
                 .init(title: "偏好设置…", symbol: "gearshape", shortcut: "⌘,", style: .normal, action: { [weak self] in self?.openSettings() }),
