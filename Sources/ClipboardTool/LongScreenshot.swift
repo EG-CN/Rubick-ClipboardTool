@@ -161,8 +161,14 @@ final class LongShotHUD {
         var stripX = rect.maxX + 10
         if stripX + stripWidth > screenFrame.maxX - 8 { stripX = rect.minX - stripWidth - 10 }
         let stripY = min(max(screen.visibleFrame.minY + 20, rect.minY), screen.visibleFrame.maxY - stripHeight)
-        let stripFrame = CGRect(x: stripX, y: stripY, width: stripWidth, height: stripHeight)
+        // 不把预览框挤出屏幕。用户仍可拖动它；初始位置贴着选区外侧，放不下时钳回可见区。
+        stripX = min(max(stripX, screen.visibleFrame.minX + 8),
+                     max(screen.visibleFrame.minX + 8, screen.visibleFrame.maxX - stripWidth - 8))
+        let clampedStripY = min(max(stripY, screen.visibleFrame.minY + 8),
+                                max(screen.visibleFrame.minY + 8, screen.visibleFrame.maxY - stripHeight - 8))
+        let stripFrame = CGRect(x: stripX, y: clampedStripY, width: stripWidth, height: stripHeight)
         let sv = LongShotStripView(frame: CGRect(origin: .zero, size: stripFrame.size))
+        sv.toolTip = "拖动可移动预览框"
         let sp = Self.makePanel(frame: stripFrame)
         sp.contentView = sv
         stripPanel = sp; stripView = sv
@@ -203,6 +209,8 @@ final class LongShotHUD {
         p.level = .floating; p.hidesOnDeactivate = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isReleasedWhenClosed = false
+        // HUD 不属于被截内容。用户把预览框拖进选区时，它也不能出现在采集帧里。
+        p.sharingType = .none
         return p
     }
 
@@ -429,11 +437,46 @@ final class LongShotStripView: NSView {
     private var preview: CGImage?
     private var percent: Double = 0
     private var totalPx = 0
+    private var dragStartMouse: NSPoint?
+    private var dragStartOrigin: NSPoint?
     var mode: LongShotMode = .manual { didSet { needsDisplay = true } }
     /// edge 徽章文案（"已到底"/"已到顶"；nil = 无）
     var edgeText: String? { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+        discardCursorRects()
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        dragStartMouse = NSEvent.mouseLocation
+        dragStartOrigin = window.frame.origin
+        NSCursor.closedHand.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let window, let startMouse = dragStartMouse, let startOrigin = dragStartOrigin else { return }
+        let current = NSEvent.mouseLocation
+        var origin = NSPoint(x: startOrigin.x + current.x - startMouse.x,
+                             y: startOrigin.y + current.y - startMouse.y)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(current) }) ?? window.screen {
+            let visible = screen.visibleFrame
+            let size = window.frame.size
+            origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
+            origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
+        }
+        window.setFrameOrigin(origin)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStartMouse = nil
+        dragStartOrigin = nil
+        NSCursor.openHand.set()
+    }
 
     func update(preview: CGImage?, percent: Double, totalPx: Int) {
         self.preview = preview
