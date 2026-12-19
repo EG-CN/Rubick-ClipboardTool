@@ -74,6 +74,24 @@ final class StitchBidirectionalTests: XCTestCase {
         XCTAssertNil(StitchEngine.scrollOffset(prev: prev, next: next, maxSearch: 100, direction: .up))
     }
 
+    func testSmallManualShiftIsNotMistakenForNoMovement() {
+        // 触控板每次只滚几像素；大幅截图里「变化行不足 5%」不等于没滚动。
+        let prev = StitchEngine.Sampler(image: makeStriped(shift: 0, height: 1200))!
+        let next = StitchEngine.Sampler(image: makeStriped(shift: 8, height: 1200))!
+        XCTAssertEqual(StitchEngine.scrollOffset(prev: prev, next: next, maxSearch: 100), 8)
+    }
+
+    func testManualOffsetUsesWheelLedgerOnlyWhenVisualAlignmentFails() {
+        XCTAssertEqual(LongScreenshot.resolveManualOffset(visual: 12, expected: 30), 12,
+                       "视觉对齐成功时以画面为准")
+        XCTAssertEqual(LongScreenshot.resolveManualOffset(visual: 0, expected: 30), 0,
+                       "视觉确认画面未动时不能按滚轮账本硬追加")
+        XCTAssertEqual(LongScreenshot.resolveManualOffset(visual: nil, expected: 30), 30,
+                       "亚像素滚动导致视觉对齐失败时，手动模式靠账本继续推进")
+        XCTAssertNil(LongScreenshot.resolveManualOffset(visual: nil, expected: 0))
+        XCTAssertNil(LongScreenshot.resolveManualOffset(visual: nil, expected: nil))
+    }
+
     func testUpAndDownAreMirrorImages() {
         // 同一位移：up 视角返回 -20；交换 prev/next 后 down 视角返回 +20
         let a = StitchEngine.Sampler(image: makeStriped(shift: 0))!

@@ -4,7 +4,7 @@ import os
 import ScreenCaptureKit
 
 // MARK: - 长截图（⌘⇧L 手动 / 菜单「长截图（自动滚动）」）
-// 手动模式：用户滚轮控制节奏，滚轮仅触发采样，真实位移用画面匹配（上下回滚不重影）；
+// 手动模式：用户滚轮控制节奏并触发采样，位移优先用画面匹配（上下回滚不重影），亚像素渲染导致匹配失败时用滚轮账本兜底；
 // 自动模式：程序注入整数行滚动 + 剖面相关对齐。HUD 实时预览，⏎ 完成，Esc 取消。
 // 微信式画布：已拼区域回滚时保持不动，只有越过已拼范围的新内容才入册并刷新预览。
 
@@ -101,6 +101,8 @@ final class LongShotHUD {
     static let stripWidth: CGFloat = 240
     static let stripInset: CGFloat = 24
     static let stripChromeHeight: CGFloat = 106
+    /// 选区外框与真实截取区域之间留出的安全边距，保证边框永远不会被拍进截图。
+    static let regionFramePadding: CGFloat = 14
     static func stripHeight(rect: CGRect, screen: NSScreen) -> CGFloat {
         min(max(rect.height * 0.5, 260), min(420, screen.visibleFrame.height - 60))
     }
@@ -116,6 +118,7 @@ final class LongShotHUD {
     }
     private var pillPanel: NSPanel?
     private var stripPanel: NSPanel?
+    private var framePanel: NSPanel?
     private var barView: LongShotControlBarView?
     private var stripView: LongShotStripView?
     private var tick: Timer?
@@ -128,6 +131,16 @@ final class LongShotHUD {
     func show(rect: CGRect, screen: NSScreen) {
         hide()
         let screenFrame = screen.frame
+        // 选区外框：把正在采集的范围一直留在屏幕上，让用户知道长截图仍在这一块里进行。
+        // 边框画在截取矩形之外 4pt+，不会落进 CGDisplayCreateImage 的裁切范围。
+        let frameRect = rect.insetBy(dx: -Self.regionFramePadding, dy: -Self.regionFramePadding)
+        let frameView = LongShotRegionFrameView(frame: CGRect(origin: .zero, size: frameRect.size))
+        let framePanel = Self.makePanel(frame: frameRect)
+        framePanel.ignoresMouseEvents = true
+        framePanel.contentView = frameView
+        framePanel.orderFrontRegardless()
+        self.framePanel = framePanel
+
         // 控制条：默认在区域下方 16pt，贴底时翻到区域上方；水平夹紧屏内。
         let pillSize = CGSize(width: 560, height: 46)
         let pillX = min(max(rect.midX - pillSize.width / 2, screenFrame.minX + 12), screenFrame.maxX - pillSize.width - 12)
@@ -142,17 +155,19 @@ final class LongShotHUD {
         pp.orderFrontRegardless()
         pillPanel = pp; barView = pv
 
-        // 拼接预览条：区域右侧 22pt（放不下换左侧），高度贴合区域并钳到屏内。
+        // 拼接预览条：优先放在区域右侧 10pt（更宽的选区也能留在屏内），放不下换左侧。
         let stripWidth = Self.stripWidth
         let stripHeight = Self.stripHeight(rect: rect, screen: screen)
-        var stripX = rect.maxX + 22
-        if stripX + stripWidth > screenFrame.maxX - 12 { stripX = rect.minX - stripWidth - 22 }
+        var stripX = rect.maxX + 10
+        if stripX + stripWidth > screenFrame.maxX - 8 { stripX = rect.minX - stripWidth - 10 }
         let stripY = min(max(screen.visibleFrame.minY + 20, rect.minY), screen.visibleFrame.maxY - stripHeight)
         let stripFrame = CGRect(x: stripX, y: stripY, width: stripWidth, height: stripHeight)
         let sv = LongShotStripView(frame: CGRect(origin: .zero, size: stripFrame.size))
         let sp = Self.makePanel(frame: stripFrame)
         sp.contentView = sv
         stripPanel = sp; stripView = sv
+        // 预览条先亮起来（哪怕首帧还没回来显示空槽），保证用户立刻能看到预览框。
+        sp.orderFrontRegardless()
 
         tick = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { [weak pv] _ in
             if pv?.isSpinning == true { pv?.phase += 1 }   // WP13：非 running 不重绘（常驻 11fps 重绘卡顿治理④）
@@ -201,8 +216,24 @@ final class LongShotHUD {
 
     func hide() {
         tick?.invalidate(); tick = nil
-        pillPanel?.orderOut(nil); stripPanel?.orderOut(nil)
-        pillPanel = nil; stripPanel = nil; barView = nil; stripView = nil
+        pillPanel?.orderOut(nil); stripPanel?.orderOut(nil); framePanel?.orderOut(nil)
+        pillPanel = nil; stripPanel = nil; framePanel = nil; barView = nil; stripView = nil
+    }
+}
+
+/// 长截图选区外框：无交互的透明窗，只在选区外侧描一圈提示线，防止采集过程中用户丢失范围。
+final class LongShotRegionFrameView: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let inset: CGFloat = 8
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 7, yRadius: 7)
+        NSColor.black.withAlphaComponent(0.48).setStroke()
+        path.lineWidth = 3.5
+        path.stroke()
+        RubickTheme.nsAccent(dark: true, alpha: 0.95).setStroke()
+        path.lineWidth = 1.5
+        path.stroke()
     }
 }
 
@@ -550,7 +581,9 @@ enum StitchEngine {
             totalRows += 1
             if !next.rowEquals(r, in: prev, r, tolerance: tolerance) { changedRows.append(r) }
         }
-        if totalRows == 0 || changedRows.count < max(4, totalRows / 20) { return 0 }
+        // 手动滚轮逐帧通常只有 2~10px 位移，旧阈值（5% 行变化）会把真实滚动误判成 0。
+        // 只把「几乎没有行变化」当静止；小幅位移继续交给锚点对齐，避免手动模式一滚就停。
+        if totalRows == 0 || changedRows.count < max(4, totalRows / 200) { return 0 }
         let maxAnchors = min(48, changedRows.count)
         var anchors: [Int] = []
         if changedRows.count <= maxAnchors {
@@ -827,6 +860,14 @@ final class LongScreenshot {
 
     private init() {}
 
+    /// 手动模式位移决策：视觉对齐优先；只有视觉完全失败（nil）且滚轮账本有位移时才兜底。
+    /// 视觉明确返回 0 说明画面确实没动，不能拿滚轮账本硬推进（否则到底后还会重复追加）。
+    static func resolveManualOffset(visual: Int?, expected: Int?) -> Int? {
+        if let visual { return visual }
+        if let expected, expected != 0 { return expected }
+        return nil
+    }
+
     /// 与设置侧 @AppStorage("capture.longShot") 默认值保持一致：未落盘时不得判"关"，
     /// 否则设置里开关显示为开、功能却弹"未开启"（2026-11-28 用户实测踩中）
     var enabled: Bool { UserDefaults.standard.object(forKey: "capture.longShot") as? Bool ?? true }
@@ -869,7 +910,6 @@ final class LongScreenshot {
         machine = LongShotStateMachine()   // WP12.3：自动模式开局 idle，等控制条选向
 
         Toast.shared.hide()
-        Toast.shared.showLoading("长截图采集中…")
         LongShotHUD.shared.onBarAction = { [weak self] in self?.handleBarAction($0) }
         LongShotHUD.shared.show(rect: rect, screen: screen)
         LongShotHUD.shared.setMode(mode)
@@ -882,7 +922,7 @@ final class LongScreenshot {
             if event.keyCode == 53 { FileTrace.log("keydown: Esc → 取消"); self.cancelled = true }
             else if event.keyCode == 36 || event.keyCode == 76 { FileTrace.log("keydown: Return → 完成"); self.finishNow = true }
         }
-        // 滚轮事件常驻监听：手动/自动非 running 用于触发采样，真实位移一律由画面匹配计算
+        // 滚轮事件常驻监听：手动/自动非 running 用于触发采样，位移优先画面匹配、失败时账本兜底
         installScrollCapture(rect: rect)
 
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -941,7 +981,8 @@ final class LongScreenshot {
                 FileTrace.log("scroll#\(Self.scrollEventCount) dy=\(deltaY) cont=\(continuous) inside=\(inside) loc=(\(Int(loc.x)),\(Int(loc.y)))")
             }
             guard inside else { return }
-            let delta = continuous ? Int(-deltaY * self.captureScale) : Int(-deltaY * 16)
+            // 连续触控板：delta 为点；普通滚轮：delta 为行（按 16pt/行估算）。两者都要换算成截图物理像素。
+            let delta = continuous ? Int(-deltaY * self.captureScale) : Int(-deltaY * 16 * self.captureScale)
             guard delta != 0 else { return }
             self.manualScrollPx = self.manualScrollPx + delta   // WP12.3 去非负钳制：向上滚为负
         }
@@ -1072,6 +1113,8 @@ final class LongScreenshot {
             // ── 触发本次采样：手动/滚轮只负责触发，真实位移用画面匹配；自动模式由状态机驱动 ──
             var dir: StitchDirection = .down
             var wheelDriven = false
+            /// 滚轮账本给出的期望位移（截图像素）。视觉匹配不可用时作为手动模式的兜底。
+            var expectedOffset: Int?
 
             if referenceSampler == nil {
                 // 首帧：无条件采集基准帧
@@ -1087,6 +1130,7 @@ final class LongScreenshot {
                     continue
                 }
                 wheelConsumedPx = clampedManualPx
+                expectedOffset = wheelDelta
                 dir = wheelDelta > 0 ? .down : .up
                 wheelDriven = true
             } else if case .running(let d) = machineState() {
@@ -1101,6 +1145,7 @@ final class LongScreenshot {
                     continue
                 }
                 wheelConsumedPx = clampedManualPx
+                expectedOffset = wheelDelta
                 dir = wheelDelta > 0 ? .down : .up
                 wheelDriven = true
             }
@@ -1136,9 +1181,13 @@ final class LongScreenshot {
                                                Int(maxTotalPixels / Int64(max(cropped.width, 1)))))
                 FileTrace.log("iter \(iteration): 首帧入册")
                 let percent = min(1, Double(cropped.height) / Double(maxAllowedHeight))
+                let previewWidth = LongShotHUD.previewPixelWidth(
+                    totalPx: cropped.height, imageWidth: cropped.width, rect: rect, screen: screen)
+                let firstPreview = Self.makePreview(images: rawFrames, positions: rawPositions,
+                                                    stickyTop: stickyHeight, stickyBottom: stickyBottomHeight,
+                                                    width: previewWidth)
                 await MainActor.run {
-                    LongShotHUD.shared.update(frames: 1, totalPx: cropped.height, percent: percent, preview: nil)
-                    Toast.shared.update("长截图采集中 \(Int(percent * 100))%")
+                    LongShotHUD.shared.update(frames: 1, totalPx: cropped.height, percent: percent, preview: firstPreview)
                 }
                 if mode == .auto, case .running(let d) = machineState() {
                     Self.injectWheel(direction: d, step: 12, at: injectPoint)
@@ -1161,6 +1210,13 @@ final class LongScreenshot {
                     aligned = alt
                     dir = opposite
                 }
+            }
+            // Chrome / Safari 的平滑滚动是亚像素渲染；同一内容在相邻帧里会出现行像素微小差异，
+            // 视觉对齐可能整帧失败。手动模式以滚轮账本作为兜底，保证预览与拼接继续推进。
+            if wheelDriven, let resolved = Self.resolveManualOffset(visual: aligned, expected: expectedOffset),
+               resolved != aligned {
+                aligned = resolved
+                FileTrace.log("iter \(iteration): 视觉对齐失败，按滚轮位移 \(resolved) px 入册")
             }
             guard let offset = aligned else {
                 if wheelDriven {
@@ -1307,7 +1363,6 @@ final class LongScreenshot {
                         let frameCount = committedFrames
                         await MainActor.run {
                             LongShotHUD.shared.update(frames: frameCount, totalPx: totalPx, percent: percent, preview: preview)
-                            Toast.shared.update("长截图采集中 \(Int(percent * 100))%")
                         }
                     }
                 }

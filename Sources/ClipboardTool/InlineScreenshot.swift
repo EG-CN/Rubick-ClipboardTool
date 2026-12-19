@@ -562,7 +562,7 @@ final class InlineScreenshotCanvas: NSView, NSTextViewDelegate {
         divider2.widthAnchor.constraint(equalToConstant: 1).isActive = true
         divider2.heightAnchor.constraint(equalToConstant: 24).isActive = true
         main.addArrangedSubview(divider2)
-        main.addArrangedSubview(iconButton("scroll", title: "长截图（自动滚动拼接）", action: #selector(longShotAction)))
+        main.addArrangedSubview(iconButton("scroll", title: "长截图（滚动拼接）", action: #selector(longShotAction)))
         main.addArrangedSubview(iconButton("pin", title: "钉图", action: #selector(pinAction)))
         main.addArrangedSubview(iconButton("square.and.arrow.down", title: "保存为 PNG…", action: #selector(saveAction)))
         let beautify = iconButton("wand.and.stars", title: "截图美化（圆角/阴影/背景）", action: #selector(beautifyAction))
